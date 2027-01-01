@@ -38,6 +38,20 @@ export type SyncStatus =
   | 'conflict' // the device and the account both have a copy, and they differ
   | 'error';
 
+export interface ConflictSide {
+  lines: number;
+  total: number;
+  at: string | null;
+}
+
+/** the two copies that disagree, side by side, so the choice can be made */
+export interface ConflictInfo {
+  device: ConflictSide;
+  account: ConflictSide;
+  /** is the device copy set aside in the browser, so nothing is lost by choosing the account? */
+  backup: boolean;
+}
+
 export interface ProjectState {
   data: AppDoc;
   setData: (next: AppDoc | ((prev: AppDoc) => AppDoc)) => void;
@@ -49,6 +63,10 @@ export interface ProjectState {
   // when the device's own copy was set aside because the account had a
   // different one
   backupAt: string | null;
+  // what the two copies hold, while they disagree
+  conflictInfo: ConflictInfo | null;
+  // settle it: write the device's copy to the account, or open the account's
+  resolveConflict: (choice: 'device' | 'account') => Promise<void>;
   reload: () => Promise<void>;
   saveNow: () => Promise<void>;
   switchProject: (id: string) => Promise<void>;
@@ -74,6 +92,7 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [backup, setBackup] = useState<string | null>(null);
+  const [conflictInfo, setConflictInfo] = useState<ConflictInfo | null>(null);
 
   const hydrated = useRef(false);
   const lastSent = useRef<string>('');
@@ -82,6 +101,10 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
   const projectRef = useRef<ProjectSummary | null>(null);
   const dataRef = useRef<AppDoc>(data);
   const conflictRef = useRef(false);
+  // the two documents as they were when the conflict was found; the choice is
+  // made against these, not against whatever the screen has shown since
+  const deviceRef = useRef<AppDoc | null>(null);
+  const remoteRef = useRef<AppDoc | null>(null);
   const total = useCallback((doc: AppDoc) => (totalOf ? totalOf(doc) : 0), [totalOf]);
 
   const setData = useCallback((next: AppDoc | ((prev: AppDoc) => AppDoc)) => {
@@ -155,8 +178,23 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
       const next = decision.next;
       const after: SyncStatus = decision.status;
       if (decision.conflict) {
-        setBackup(keepDeviceCopy(summary.id, device));
+        const keptAt = keepDeviceCopy(summary.id, device);
         conflictRef.current = true;
+        deviceRef.current = device;
+        remoteRef.current = remote;
+        setConflictInfo({
+          device: { lines: countLines(device), total: Math.round(total(device) * 100) / 100, at: keptAt },
+          account: {
+            lines: countLines(remote),
+            total: Math.round(total(remote!) * 100) / 100,
+            at: summary.updated_at ?? null,
+          },
+          backup: deviceBackup(summary.id) !== null,
+        });
+      } else {
+        deviceRef.current = null;
+        remoteRef.current = null;
+        setConflictInfo(null);
       }
 
       setDataState(next);
@@ -177,6 +215,63 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
         lastSent.current = docBody(next, summary);
         await pushDoc(next, summary);
       }
+    },
+    [pushDoc, total],
+  );
+
+  /**
+   * Settle a conflict the way the person asked, and only then leave the
+   * conflict state. The device's copy goes onto the account; the account's copy
+   * replaces the device's. The copy set aside in the browser is kept either
+   * way, and removed only when the account's copy is chosen on purpose.
+   */
+  const resolveConflict = useCallback(
+    async (choice: 'device' | 'account') => {
+      const current = projectRef.current;
+      if (!current || !conflictRef.current) return;
+      const deviceDoc = deviceRef.current;
+      const remoteDoc = remoteRef.current;
+      setError(null);
+
+      if (choice === 'device') {
+        if (!deviceDoc) return;
+        conflictRef.current = false;
+        hydrated.current = false;
+        setDataState(deviceDoc);
+        dataRef.current = deviceDoc;
+        writeLocal(deviceDoc, current.id);
+        lastSent.current = '';
+        hydrated.current = true;
+        setStatus('saving');
+        const written = await pushDoc(deviceDoc, current);
+        if (written) {
+          setConflictInfo(null);
+          setBackup(backupAt(current.id));
+          deviceRef.current = null;
+          remoteRef.current = null;
+        } else {
+          // the write failed: stay in the conflict rather than claim it is settled
+          conflictRef.current = true;
+          setStatus('conflict');
+        }
+        return;
+      }
+
+      if (!remoteDoc) return;
+      conflictRef.current = false;
+      hydrated.current = false;
+      setDataState(remoteDoc);
+      dataRef.current = remoteDoc;
+      writeLocal(remoteDoc, current.id);
+      lastSent.current = docBody(remoteDoc, current);
+      clearDeviceBackup(current.id);
+      setBackup(null);
+      setConflictInfo(null);
+      deviceRef.current = null;
+      remoteRef.current = null;
+      hydrated.current = true;
+      setSavedAt(current.updated_at ?? new Date().toISOString());
+      setStatus('saved');
     },
     [pushDoc],
   );
@@ -371,6 +466,8 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
     projects,
     savedAt,
     backupAt: backup,
+    conflictInfo,
+    resolveConflict,
     reload,
     saveNow,
     switchProject,
@@ -400,6 +497,15 @@ export function deviceBackup(projectId: string): { at: string; doc: AppDoc } | n
     return { at: '', doc: value as AppDoc };
   } catch {
     return null;
+  }
+}
+
+/** drop the copy set aside in the browser; only a deliberate choice does this */
+function clearDeviceBackup(projectId: string) {
+  try {
+    window.localStorage.removeItem(LOCAL_KEY + '.' + projectId + '.device');
+  } catch {
+    /* private mode: nothing to remove */
   }
 }
 
