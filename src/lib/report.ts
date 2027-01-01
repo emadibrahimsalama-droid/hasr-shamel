@@ -181,6 +181,7 @@ export function costHtml(cost) {
         ${line("مصنعية مسجلة", cost.labour)}
         ${line("مصاريف مسجلة", cost.expenses)}
       </table>
+      ${(Number(cost.variations_approved) || Number(cost.variations_pending)) ? `<div style="margin-top:8px;font-size:10.5px;color:#3d3733" dir="rtl">أوامر التغيير: معتمد <span dir="ltr">${money2(cost.variations_approved || 0)}</span> ج.م · معلق <span dir="ltr">${money2(cost.variations_pending || 0)}</span> ج.م</div>` : ""}
       <div style="margin-top:10px;padding-top:8px;border-top:1px dashed #ddd3c7;font-size:10.5px;color:#6b625c" dir="rtl">
         المقايسة التقديرية (الحصر) — مرجع: <span dir="ltr">${money2(cost.takeoff)}</span> ج.م · الفعلي − الحصر: <span dir="ltr">${refDiff > 0 ? "+" : ""}${money2(refDiff)}${refPct}</span>
       </div>
@@ -702,6 +703,16 @@ export async function buildXlsx(model) {
       rows.push([
         { v: "نسبة الربح من المقايسة %", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
         { v: round2(cost.profit_pct), s: 1 }
+      ]);
+    }
+    if (Number(cost.variations_approved) || Number(cost.variations_pending)) {
+      rows.push([
+        { v: "أوامر التغيير — معتمد", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
+        { v: round2(cost.variations_approved || 0), s: 1 }
+      ]);
+      rows.push([
+        { v: "أوامر التغيير — معلق", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
+        { v: round2(cost.variations_pending || 0), s: 1 }
       ]);
     }
     rows.push([

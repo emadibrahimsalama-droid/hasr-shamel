@@ -28,6 +28,8 @@ export interface CertificatePdfInput {
   project: string;
   seq: number;
   issuedOn: string;
+  // أوامر التغيير المعتمدة اللي بقت جزء من قيمة العقد
+  variations?: { seq: number; title: string; amount: number; issued_on: string }[];
   figures: CertificateFigures;
   note?: string | null;
   otherLabel?: string | null;
@@ -99,6 +101,11 @@ function bodyHtml(input: CertificatePdfInput): string {
       ${other}
       ${rowHtml('إجمالي الخصومات', `${money(f.deductions)} ج.م`, { strong: true, tone: '#a33a2b' })}
     </div>
+    ${(input.variations || []).length ? `${tableHead('أوامر التغيير المعتمدة')}
+    <div style="border:1px solid #e6e1dc;border-bottom:0">
+      ${(input.variations || []).map((row) => rowHtml(`أمر ${row.seq} — ${row.title} (${row.issued_on})`, `${money(row.amount)} ج.م`, { sub: true })).join("")}
+      ${rowHtml('إجمالي المعتمد', `${money((input.variations || []).reduce((sum, row) => sum + (Number(row.amount) || 0), 0))} ج.م`, { sub: true, strong: true })}
+    </div>` : ""}
     <div style="margin-top:14px;padding:14px 16px;background:#0f6b5f;color:#fff;border-radius:8px;display:flex;justify-content:space-between;align-items:center">
       <div style="font-size:14px;font-weight:bold">صافي المستخلص المستحق</div>
       <div style="font-size:22px;font-weight:bold" dir="ltr">${money(f.net)} ج.م</div>

@@ -19,6 +19,7 @@ import {
   type CertificateProjectRow,
 } from '../data/certificates';
 import { certificateFigures, certificateProblem, certifiedPercent } from '../lib/certificate';
+import { fetchVariations } from '../data/variations';
 import { arError } from '../lib/errors';
 
 function moneyText(value: number | null | undefined): string {
@@ -56,6 +57,8 @@ export function CertificatesView({ onClose }: { onClose: () => void }) {
   const [note, setNote] = useState('');
   const [openId, setOpenId] = useState('');
   const [book, setBook] = useState<CertificateBook | null>(null);
+  // أوامر التغيير المعتمدة: بتطبع في المستخلص لأنها بقت جزء من قيمة العقد
+  const [variations, setVariations] = useState<{ seq: number; title: string; amount: number; issued_on: string }[]>([]);
   const [cost, setCost] = useState<ProjectCost | null>(null);
   const [busy, setBusy] = useState('');
 
@@ -86,6 +89,16 @@ export function CertificatesView({ onClose }: { onClose: () => void }) {
       setCost(await fetchProjectCost(id));
     } catch (problem) {
       setCost(null);
+    }
+    try {
+      const orders = await fetchVariations(id);
+      setVariations(
+        (orders.rows || [])
+          .filter((row) => row.status === 'approved')
+          .map((row) => ({ seq: row.seq, title: row.title, amount: Number(row.amount) || 0, issued_on: row.issued_on })),
+      );
+    } catch (problem) {
+      setVariations([]);
     }
     setBusy('');
   }
@@ -139,7 +152,7 @@ export function CertificatesView({ onClose }: { onClose: () => void }) {
 
           <CertificateSummary book={book} cost={cost} />
 
-          <CertificateList book={book} onChanged={afterChange} busy={busy} setBusy={setBusy} />
+          <CertificateList book={book} variations={variations} onChanged={afterChange} busy={busy} setBusy={setBusy} />
 
           <CertificateForm
             book={book}
@@ -279,11 +292,13 @@ function CertificateSummary({ book, cost }: { book: CertificateBook; cost: Proje
 
 function CertificateList({
   book,
+  variations,
   onChanged,
   busy,
   setBusy,
 }: {
   book: CertificateBook;
+  variations: { seq: number; title: string; amount: number; issued_on: string }[];
   onChanged: (message: string) => Promise<void>;
   busy: string;
   setBusy: (value: string) => void;
@@ -302,6 +317,7 @@ function CertificateList({
         otherLabel: row.other_label,
         note: row.note,
         author: row.created_by_email || '',
+        variations,
         dateLabel: todayLabel(),
         figures: {
           contract: Number(row.contract_value) || 0,

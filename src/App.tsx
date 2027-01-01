@@ -10,6 +10,7 @@ import { OwnerPanel, ReviewView } from './components/OwnerPanel';
 import { WarehouseView } from './components/WarehouseView';
 import { CostView } from './components/CostView';
 import { CertificatesView } from './components/CertificatesView';
+import { VariationsView } from './components/VariationsView';
 import { AccountMenu } from './components/AccountMenu';
 import { SurveyImport } from './components/GridSurvey';
 import { fetchMyAccess, fetchOrgOverview, type MyAccess, type OrgOverview, type OrgProject } from './data/org';
@@ -602,6 +603,7 @@ export function App() {
   const [showStore, setShowStore] = useState(false);
   const [showCost, setShowCost] = useState(false);
   const [showCerts, setShowCerts] = useState(false);
+  const [showVars, setShowVars] = useState(false);
   const [review, setReview] = useState<{ doc: WireDoc; email: string } | null>(null);
   useEffect(() => {
     if (!user) { setOrg(null); setAccess(null); setShowOwner(false); setReview(null); setShowStore(false); return; }
@@ -986,6 +988,9 @@ export function App() {
   if (review) {
     return <ReviewView doc={review.doc} ownerEmail={review.email} onClose={() => setReview(null)} />;
   }
+  if (showVars && (access?.warehouse || access?.is_manager)) {
+    return <VariationsView onClose={() => setShowVars(false)} />;
+  }
   // the certificates are money too: same gate as the cost screen
   if (showCerts && (access?.warehouse || access?.is_manager)) {
     return <CertificatesView onClose={() => setShowCerts(false)} />;
@@ -1039,7 +1044,7 @@ export function App() {
       />
     );
   }
-  return <FileCard lang={"ar"} dir={"rtl"}>{<div className={"hz-logo"}>{<img src={BRAND.logo} alt={BRAND.logoAlt} width={360} height={226} />}{BRAND.caption ? <span className={"hz-logo-caption"}>{BRAND.caption}</span> : null}</div>}{<div className={"hz-topbar"}>{access?.warehouse && <button type={"button"} className={"hz-store-btn"} onClick={() => setShowStore(true)}>المخازن</button>}{(access?.warehouse || access?.is_manager) && <button type={"button"} className={"hz-store-btn"} onClick={() => setShowCost(true)}>التكلفة الفعلية</button>}{(access?.warehouse || access?.is_manager) && <button type={"button"} className={"hz-store-btn"} onClick={() => setShowCerts(true)}>المستخلصات</button>}<AccountMenu email={user ? user.email || "" : ""} state={syncStatus === "saving" ? "بيتحفظ..." : syncStatus === "error" ? "الحفظ مش شغال دلوقتي" : savedAt ? "محفوظ على حسابك" : ""} isOwner={Boolean(access?.is_owner)} canOwner={Boolean(access?.is_owner)} onPassword={() => setShowPassword(true)} onOwner={() => setShowOwner(true)} onSignOut={() => void signOut()} /></div>}{syncStatus !== 'local' && <div className={"hz-savebar"} data-state={syncStatus} role={"status"}>{<span className={"hz-savebar-text"}>{saveLabel}</span>}{<button type={"button"} className={"hz-savebar-btn"} onClick={() => void saveNow()} disabled={syncStatus === 'saving' || syncStatus === 'conflict'}>{saveAction}</button>}</div>}{<ProjectsBar projects={projects} current={project} disabled={syncStatus === "loading"} onOpen={(id) => void switchProject(id)} onNew={(name) => void createNewProject(name)} onRename={(name) => void renameCurrent(name)} onDelete={() => void deleteCurrent()} />}{<Header title={APP_TITLE} fact={grand.cost > 0 ? `${money(grand.cost)} \u062C.\u0645` : void 0} factKnown={grand.cost > 0} intro={<Fragment>{<span className={"hz-company"}>{COMPANY}</span>}{<span className={"hz-byline"}>{<bdi dir={"rtl"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}</span>}برنامج واحد لكل بنود الحصر: ميزانية شبكية وحفر وإحلال وحديد وخرسانة وكهرباء وسباكة وتشطيبات ونجارة. كل قسم بوحدته وبأقواسه، وعلامة = بتجمع الأقسام كلها في تقرير واحد بإجمالي عام.</Fragment>} />}{<Group label={"\u0627\u0644\u0642\u0633\u0645"} heading={sectionDef(active).title}>{<div className={"hz-tabs"} role={"tablist"} aria-label={"\u0627\u0644\u0623\u0642\u0633\u0627\u0645"}>{SECTIONS.map((item) => {
+  return <FileCard lang={"ar"} dir={"rtl"}>{<div className={"hz-logo"}>{<img src={BRAND.logo} alt={BRAND.logoAlt} width={360} height={226} />}{BRAND.caption ? <span className={"hz-logo-caption"}>{BRAND.caption}</span> : null}</div>}{<div className={"hz-topbar"}>{access?.warehouse && <button type={"button"} className={"hz-store-btn"} onClick={() => setShowStore(true)}>المخازن</button>}{(access?.warehouse || access?.is_manager) && <button type={"button"} className={"hz-store-btn"} onClick={() => setShowCost(true)}>التكلفة الفعلية</button>}{(access?.warehouse || access?.is_manager) && <button type={"button"} className={"hz-store-btn"} onClick={() => setShowCerts(true)}>المستخلصات</button>}{(access?.warehouse || access?.is_manager) && <button type={"button"} className={"hz-store-btn"} onClick={() => setShowVars(true)}>أوامر التغيير</button>}<AccountMenu email={user ? user.email || "" : ""} state={syncStatus === "saving" ? "بيتحفظ..." : syncStatus === "error" ? "الحفظ مش شغال دلوقتي" : savedAt ? "محفوظ على حسابك" : ""} isOwner={Boolean(access?.is_owner)} canOwner={Boolean(access?.is_owner)} onPassword={() => setShowPassword(true)} onOwner={() => setShowOwner(true)} onSignOut={() => void signOut()} /></div>}{syncStatus !== 'local' && <div className={"hz-savebar"} data-state={syncStatus} role={"status"}>{<span className={"hz-savebar-text"}>{saveLabel}</span>}{<button type={"button"} className={"hz-savebar-btn"} onClick={() => void saveNow()} disabled={syncStatus === 'saving' || syncStatus === 'conflict'}>{saveAction}</button>}</div>}{<ProjectsBar projects={projects} current={project} disabled={syncStatus === "loading"} onOpen={(id) => void switchProject(id)} onNew={(name) => void createNewProject(name)} onRename={(name) => void renameCurrent(name)} onDelete={() => void deleteCurrent()} />}{<Header title={APP_TITLE} fact={grand.cost > 0 ? `${money(grand.cost)} \u062C.\u0645` : void 0} factKnown={grand.cost > 0} intro={<Fragment>{<span className={"hz-company"}>{COMPANY}</span>}{<span className={"hz-byline"}>{<bdi dir={"rtl"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}</span>}برنامج واحد لكل بنود الحصر: ميزانية شبكية وحفر وإحلال وحديد وخرسانة وكهرباء وسباكة وتشطيبات ونجارة. كل قسم بوحدته وبأقواسه، وعلامة = بتجمع الأقسام كلها في تقرير واحد بإجمالي عام.</Fragment>} />}{<Group label={"\u0627\u0644\u0642\u0633\u0645"} heading={sectionDef(active).title}>{<div className={"hz-tabs"} role={"tablist"} aria-label={"\u0627\u0644\u0623\u0642\u0633\u0627\u0645"}>{SECTIONS.map((item) => {
         const count = liveNorm[item.id].brackets.reduce(
           (total, bracket) => total + (bracket.lines || []).length,
           0

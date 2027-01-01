@@ -74,6 +74,8 @@ export interface ProjectCostRow {
   contract_value: number | null;
   contract_base: number | null;
   contract_changes: number;
+  variations_approved: number;
+  variations_pending: number;
   actual: number;
   profit: number | null;
   profit_pct: number | null;

@@ -1312,3 +1312,9 @@ body {
 /* which build the phone is running: the line under the account menu */
 .hz-account-foot { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 12px 4px; border-top: 1px solid #f0e7d9; margin-top: 4px; font-size: 10.5px; color: #a8a29e; }
 .hz-account-foot bdi { direction: ltr; font-variant-numeric: tabular-nums; color: #78716c; }
+
+/* حالة أمر التغيير: معتمد / معلق / مرفوض */
+.hz-var-state { padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; }
+.hz-var-state.is-approved { background: #e3f3ec; color: #0f6b5f; }
+.hz-var-state.is-pending { background: #fbf1dd; color: #8a5a2b; }
+.hz-var-state.is-rejected { background: #f7e6e2; color: #a33a2b; }
