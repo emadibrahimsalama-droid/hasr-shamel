@@ -23,6 +23,7 @@ export function AccountMenu({
   canOwner,
   onPassword,
   onOwner,
+  onAudit,
   onSignOut,
 }: {
   email: string;
@@ -31,6 +32,7 @@ export function AccountMenu({
   canOwner: boolean;
   onPassword: () => void;
   onOwner: () => void;
+  onAudit?: () => void;
   onSignOut: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -119,6 +121,11 @@ export function AccountMenu({
             {canOwner && (
               <button type="button" className="hz-account-item" role="menuitem" onClick={() => { setOpen(false); onOwner(); }}>
                 لوحة المالك
+              </button>
+            )}
+            {onAudit && (
+              <button type="button" className="hz-account-item" role="menuitem" onClick={() => { setOpen(false); onAudit(); }}>
+                قفل الأسعار وسجل التدقيق
               </button>
             )}
             <button type="button" className="hz-account-item is-exit" role="menuitem" onClick={() => { setOpen(false); onSignOut(); }}>
