@@ -143,6 +143,7 @@ export function CertificatesView({ onClose }: { onClose: () => void }) {
 
           <CertificateForm
             book={book}
+            contractValue={cost && cost.contract_value !== null ? Number(cost.contract_value) : null}
             onChanged={afterChange}
             busy={busy}
             setBusy={setBusy}
@@ -185,7 +186,7 @@ export function CertificatesView({ onClose }: { onClose: () => void }) {
           <div className="hz-cost-table is-list">
             <div className="hz-cost-head">
               <span>المشروع</span>
-              <span>المقايسة</span>
+              <span>سعر المقايسة</span>
               <span>المنفذ</span>
               <span>الصافي</span>
               <span>آخر مستخلص</span>
@@ -198,7 +199,10 @@ export function CertificatesView({ onClose }: { onClose: () => void }) {
                 onClick={() => open(row.id)}
               >
                 <span className="hz-cost-cell is-name">{row.name}</span>
-                <span className="hz-cost-cell"><i className="hz-cost-lbl">المقايسة</i><b dir="ltr">{moneyText(row.takeoff)}</b></span>
+                <span className="hz-cost-cell">
+                  <i className="hz-cost-lbl">سعر المقايسة</i>
+                  <b dir="ltr">{row.contract_value === null || row.contract_value === void 0 ? 'مش محدد' : moneyText(row.contract_value)}</b>
+                </span>
                 <span className="hz-cost-cell"><i className="hz-cost-lbl">المنفذ</i><b dir="ltr">{moneyText(row.executed_total)}</b></span>
                 <span className="hz-cost-cell"><i className="hz-cost-lbl">الصافي</i><b dir="ltr">{moneyText(row.net_total)}</b></span>
                 <span className="hz-cost-cell">
@@ -218,7 +222,9 @@ export function CertificatesView({ onClose }: { onClose: () => void }) {
 }
 
 function CertificateSummary({ book, cost }: { book: CertificateBook; cost: ProjectCost | null }) {
-  const contract = Number(book.takeoff) || 0;
+  // سعر المقايسة هو اللي بيتقاس عليه المستخلص: القيمة الحالية للعقد (الأساسية +
+  // التغييرات)، مش الحصر التقديري
+  const contract = cost && cost.contract_value !== null ? Number(cost.contract_value) || 0 : 0;
   const executed = Number(book.executed_total) || 0;
   const percent = certifiedPercent(executed, contract);
   const remaining = contract - executed;
@@ -228,8 +234,8 @@ function CertificateSummary({ book, cost }: { book: CertificateBook; cost: Proje
     <>
       <div className="hz-wh-summary">
         <div className="hz-wh-stat">
-          <span>المقايسة</span>
-          <b dir="ltr">{moneyText(contract)}</b>
+          <span>سعر المقايسة</span>
+          <b dir="ltr">{contract > 0 ? moneyText(contract) : 'مش محدد'}</b>
         </div>
         <div className="hz-wh-stat">
           <span>المنفذ من المستخلصات</span>
@@ -246,8 +252,8 @@ function CertificateSummary({ book, cost }: { book: CertificateBook; cost: Proje
       </div>
 
       <div className="hz-wh-figures">
-        <span>نسبة المنفذ: <b dir="ltr">{pctText(percent)}</b></span>
-        <span>المتبقي غير المنفذ: <b dir="ltr">{moneyText(remaining)}</b></span>
+        <span>نسبة المنفذ: <b dir="ltr">{contract > 0 ? pctText(percent) : '—'}</b></span>
+        <span>المتبقي غير المنفذ: <b dir="ltr">{contract > 0 ? moneyText(remaining) : '—'}</b></span>
         <span>إجمالي الخصومات: <b dir="ltr">{moneyText(book.deductions_total)}</b></span>
         {book.last && <span>آخر مستخلص: <b dir="ltr">#{book.last.seq} · {book.last.issued_on}</b></span>}
         {actual !== null && (
@@ -263,7 +269,9 @@ function CertificateSummary({ book, cost }: { book: CertificateBook; cost: Proje
         </p>
       )}
       {contract <= 0 && (
-        <p className="hz-note is-warn">المشروع مالوش مقايسة محفوظة، فالمستخلص محتاج قيمة أعمال تتكتب في الخانة تحت.</p>
+        <p className="hz-note is-warn">
+          المشروع مالوش سعر مقايسة محدد، ومفيش مستخلص ينفع يتعمل من غيره. حدد سعر المقايسة من شاشة «التكلفة الفعلية» الأول.
+        </p>
       )}
     </>
   );
@@ -368,18 +376,19 @@ function CertificateList({
 
 function CertificateForm({
   book,
+  contractValue,
   onChanged,
   busy,
   setBusy,
 }: {
   book: CertificateBook;
+  contractValue: number | null;
   onChanged: (message: string) => Promise<void>;
   busy: string;
   setBusy: (value: string) => void;
 }) {
   const [progress, setProgress] = useState('');
   const [issuedOn, setIssuedOn] = useState(today());
-  const [contract, setContract] = useState(String(Number(book.takeoff) || ''));
   const [retentionPct, setRetentionPct] = useState('');
   const [advance, setAdvance] = useState('');
   const [penalty, setPenalty] = useState('');
@@ -391,7 +400,7 @@ function CertificateForm({
   const figures = useMemo(
     () =>
       certificateFigures({
-        contract: parseAmount(contract),
+        contract: Number(contractValue) || 0,
         progress: parseAmount(progress),
         previous: Number(book.executed_total) || 0,
         retentionPct: parseAmount(retentionPct),
@@ -399,13 +408,16 @@ function CertificateForm({
         penalty: parseAmount(penalty),
         other: parseAmount(other),
       }),
-    [contract, progress, book.executed_total, retentionPct, advance, penalty, other]
+    [contractValue, progress, book.executed_total, retentionPct, advance, penalty, other]
   );
 
   const problem = certificateProblem(figures);
   const nextSeq = (Number(book.last?.seq) || 0) + 1;
+  // مفيش سعر مقايسة = مفيش مستخلص: النسبة لوحدها مش بتقول فلوس
+  const noContract = !(Number(contractValue) > 0);
 
   async function submit() {
+    if (noContract) { setMsg('مفيش سعر مقايسة للمشروع، فمش ينفع أعمل مستخلص. حدده من شاشة «التكلفة الفعلية».'); return; }
     const check = certificateProblem(figures);
     if (check) { setMsg(check); return; }
     setMsg('');
@@ -452,11 +464,8 @@ function CertificateForm({
         </label>
       </div>
 
-      <div className="hz-fields">
-        <label className="hz-field hz-field-wide">
-          <span className="hz-label">قيمة الأعمال (المقايسة) — ج.م</span>
-          <input className="hz-input" inputMode="decimal" dir="ltr" value={contract} onChange={(event) => setContract(event.target.value)} placeholder="0.00" />
-        </label>
+      <div className="hz-wh-figures">
+        <span>سعر المقايسة: <b dir="ltr">{noContract ? 'مش محدد' : moneyText(Number(contractValue))}</b></span>
       </div>
 
       <div className="hz-fields">
@@ -502,12 +511,17 @@ function CertificateForm({
       {!msg && problem && progress.trim() !== '' && <p className="hz-note is-warn">{problem}</p>}
 
       <div className="hz-result-actions">
-        <FileButton variant="primary" disabled={busy === 'add-cert' || Boolean(problem)} onClick={() => void submit()}>
+        <FileButton variant="primary" disabled={busy === 'add-cert' || Boolean(problem) || noContract} onClick={() => void submit()}>
           {busy === 'add-cert' ? 'بيتحفظ...' : `احفظ المستخلص رقم ${nextSeq}`}
         </FileButton>
       </div>
+      {noContract && (
+        <p className="hz-note is-warn">
+          مفيش سعر مقايسة محدد للمشروع، فمش ينفع أعمل مستخلص. حدده من شاشة «التكلفة الفعلية» الأول، وبعدها ارجع هنا.
+        </p>
+      )}
       <p className="hz-hint">
-        المستخلص بيتحفظ بتاريخه ورقمه، وبيظهر في القائمة وملخصه في شاشة التكلفة. نسبة الإنجاز لازم تكون أكبر من أو تساوي اللي اعتمدته قبل كده.
+        سعر المقايسة بيتاخد من المشروع (القيمة الأساسية + تغييراتها)، ومش بيتكتب هنا. المستخلص بيتحفظ بتاريخه ورقمه، وبيظهر في القائمة وملخصه في شاشة التكلفة. نسبة الإنجاز لازم تكون أكبر من أو تساوي اللي اعتمدته قبل كده.
       </p>
     </div>
   );

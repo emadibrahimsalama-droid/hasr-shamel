@@ -46,6 +46,8 @@ export interface CertificateProjectRow {
   id: string;
   name: string;
   takeoff: number;
+  // سعر المقايسة الحالي (الأساسية + التغييرات): اللي المستخلص بيتقاس عليه
+  contract_value: number | null;
   updated_at: string;
   count: number;
   executed_total: number;
