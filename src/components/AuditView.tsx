@@ -27,6 +27,7 @@ const ENTITY_LABEL: Record<string, string> = {
   project_variations: 'أمر تغيير',
   warehouse_items: 'سعر صنف',
   price_locks: 'قفل سعر',
+  projects: 'سعر المقايسة',
 };
 
 const ACTION_LABEL: Record<string, string> = {
