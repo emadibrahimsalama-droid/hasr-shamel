@@ -1,22 +1,32 @@
-// التكلفة الفعلية قصاد المقايسة، لكل مشروع.
+// سعر المقايسة والتكلفة الفعلية والربح، لكل مشروع.
 //
-// المقايسة هي الإجمالي المحفوظ على المشروع زي ما البرنامج حسبه. الفعلي هو اللي
-// حصل بالفعل: مواد خرجت من المخزن للمشروع بسعر الدفعة اللي خرجت منها، ومصنعية
-// مسجلة، ومصاريف مسجلة. الأرقام بتتحسب في قاعدة البيانات (0032) عشان الشاشة
-// متبقاش بتحسب فلوس بنفسها.
+// سعر المقايسة هو اللي بيدخله هو: السعر المتفق عليه مع العميل. التكلفة الفعلية
+// هي اللي حصل بالفعل: مواد خرجت من المخزن للمشروع بسعر الدفعة اللي خرجت منها،
+// ومصنعية مسجلة، ومصاريف مسجلة. الفرق بينهم هو ربح المشروع.
+//
+// المقايسة التقديرية (الحصر) بتفضل معروضة كمرجع بس، ومنفصلة عن الربح: هي تقدير
+// البرنامج، مش سعر البيع. الأرقام كلها بتتحسب في قاعدة البيانات (0032 و0033)
+// عشان الشاشة متبقاش بتحسب فلوس بنفسها.
 
 import { useEffect, useMemo, useState } from 'react';
 import { FileButton, FileCard } from '../ui/FileKit';
 import {
+  addContractChange,
   addProjectExpense,
+  deleteContractChange,
   deleteProjectExpense,
+  fetchContractChanges,
   fetchProjectCost,
   fetchProjectCosts,
   loadProjectExpenses,
+  setContractBase,
+  CHANGE_KINDS,
+  type ContractBook,
   type ProjectCost,
   type ProjectCostRow,
   type ProjectExpense,
 } from '../data/cost';
+import { fetchCertificates, type CertificateBook } from '../data/certificates';
 import { arError } from '../lib/errors';
 
 function moneyText(value: number | null | undefined): string {
@@ -29,20 +39,28 @@ function qtyText(value: number): string {
   return (Math.round(n * 1000) / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 });
 }
 
-function diffText(value: number): string {
+function signedText(value: number | null | undefined): string {
+  if (value === null || value === void 0) return '—';
   const n = Number(value) || 0;
   return `${n > 0 ? '+' : ''}${moneyText(n)}`;
 }
 
-function pctText(value: number | null): string {
+function pctText(value: number | null | undefined): string {
   if (value === null || value === void 0) return '—';
-  return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
+  return `${Number(value) > 0 ? '+' : ''}${Number(value).toFixed(2)}%`;
 }
 
 function today(): string {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function parseAmount(text: string): number | null {
+  const clean = String(text).replace(/[,٬\s]/g, '').replace('٫', '.');
+  if (!clean.trim()) return null;
+  const value = Number(clean);
+  return Number.isFinite(value) ? value : null;
 }
 
 export function CostView({ onClose }: { onClose: () => void }) {
@@ -54,6 +72,12 @@ export function CostView({ onClose }: { onClose: () => void }) {
   const [openId, setOpenId] = useState('');
   const [cost, setCost] = useState<ProjectCost | null>(null);
   const [expenses, setExpenses] = useState<ProjectExpense[]>([]);
+  const [contract, setContract] = useState<ContractBook | null>(null);
+  // the certificates summary rides along: a project with no certificates yet is
+  // a normal state, and a database without the migration must not take the
+  // cost screen down with it
+  const [certs, setCerts] = useState<CertificateBook | null>(null);
+  const [certsError, setCertsError] = useState('');
 
   async function loadList() {
     try {
@@ -74,9 +98,23 @@ export function CostView({ onClose }: { onClose: () => void }) {
       setCost(detail);
       setExpenses(spent);
       setError('');
+      try {
+        setContract(await fetchContractChanges(id));
+      } catch (problem) {
+        setContract(null);
+      }
+      try {
+        setCerts(await fetchCertificates(id));
+        setCertsError('');
+      } catch (problem: any) {
+        setCerts(null);
+        setCertsError(arError(problem));
+      }
     } catch (problem: any) {
       setCost(null);
       setExpenses([]);
+      setContract(null);
+      setCerts(null);
       setError(arError(problem));
     }
     setBusy('');
@@ -91,6 +129,9 @@ export function CostView({ onClose }: { onClose: () => void }) {
     setNote('');
     setCost(null);
     setExpenses([]);
+    setContract(null);
+    setCerts(null);
+    setCertsError('');
     void loadOne(projectId);
   }
 
@@ -107,7 +148,7 @@ export function CostView({ onClose }: { onClose: () => void }) {
       <FileCard lang="ar" dir="rtl">
         <div className="hz-owner">
           <div className="hz-owner-head">
-            <span className="hz-owner-title">التكلفة الفعلية</span>
+            <span className="hz-owner-title">سعر المقايسة والتكلفة الفعلية</span>
             <FileButton variant="ghost" onClick={onClose}>رجوع للحصر</FileButton>
           </div>
           <p className="hz-hint">بيحمّل التكاليف...</p>
@@ -123,7 +164,7 @@ export function CostView({ onClose }: { onClose: () => void }) {
           <div className="hz-owner-head">
             <div>
               <span className="hz-owner-title">{current ? current.name : 'المشروع'}</span>
-              <span className="hz-owner-org">التكلفة الفعلية قصاد المقايسة</span>
+              <span className="hz-owner-org">سعر المقايسة، التكلفة الفعلية، والربح</span>
             </div>
             <FileButton variant="ghost" onClick={() => { setOpenId(''); setCost(null); setNote(''); }}>رجوع للمشاريع</FileButton>
           </div>
@@ -136,22 +177,41 @@ export function CostView({ onClose }: { onClose: () => void }) {
             <>
               <div className="hz-wh-summary">
                 <div className="hz-wh-stat">
-                  <span>المقايسة</span>
-                  <b dir="ltr">{moneyText(cost.takeoff)}</b>
+                  <span>سعر المقايسة</span>
+                  <b dir="ltr">{cost.contract_value === null ? 'مش محدد' : moneyText(cost.contract_value)}</b>
                 </div>
                 <div className="hz-wh-stat">
-                  <span>الفعلي</span>
+                  <span>التكلفة الفعلية</span>
                   <b dir="ltr">{moneyText(cost.actual)}</b>
                 </div>
-                <div className={`hz-wh-stat ${cost.difference > 0 ? 'is-low' : ''}`}>
-                  <span>الفرق (الفعلي − المقايسة)</span>
-                  <b dir="ltr">{diffText(cost.difference)}</b>
+                <div className={`hz-wh-stat ${(cost.profit ?? 0) < 0 ? 'is-low' : ''}`}>
+                  <span>الربح</span>
+                  <b dir="ltr">{cost.profit === null ? '—' : signedText(cost.profit)}</b>
                 </div>
-                <div className={`hz-wh-stat ${cost.difference > 0 ? 'is-low' : ''}`}>
-                  <span>الفرق %</span>
-                  <b dir="ltr">{pctText(cost.percent)}</b>
+                <div className={`hz-wh-stat ${(cost.profit ?? 0) < 0 ? 'is-low' : ''}`}>
+                  <span>نسبة الربح من المقايسة</span>
+                  <b dir="ltr">{pctText(cost.profit_pct)}</b>
                 </div>
               </div>
+
+              {cost.contract_value === null && (
+                <p className="hz-note is-warn">
+                  سعر المقايسة مش محدد، فمفيش ربح بيتحسب. اكتب السعر المتفق عليه مع العميل في الخانة تحت.
+                </p>
+              )}
+              {cost.profit !== null && cost.profit < 0 && (
+                <p className="hz-note is-warn">
+                  المشروع خاسر لحد دلوقتي: الفعلي أكبر من سعر المقايسة بـ {moneyText(Math.abs(cost.profit))} ج.م.
+                </p>
+              )}
+
+              {cost.contract_base !== null && (
+                <div className="hz-wh-figures">
+                  <span>قيمة العقد الأساسية: <b dir="ltr">{moneyText(cost.contract_base)}</b></span>
+                  <span>تغييرات القيمة: <b dir="ltr">{signedText(cost.contract_changes)}</b></span>
+                  <span>القيمة الحالية: <b dir="ltr">{moneyText(cost.contract_value)}</b></span>
+                </div>
+              )}
 
               <div className="hz-wh-figures">
                 <span>مواد من المخزن: <b dir="ltr">{moneyText(cost.material)}</b></span>
@@ -170,6 +230,28 @@ export function CostView({ onClose }: { onClose: () => void }) {
                 </p>
               )}
 
+              <ContractBlock
+                projectId={openId}
+                cost={cost}
+                book={contract}
+                onChanged={afterChange}
+                busy={busy}
+                setBusy={setBusy}
+              />
+
+              {/* الحصر التقديري: مرجع، مش سعر البيع */}
+              <div className="hz-wh-form is-ref">
+                <span className="hz-label">المقايسة التقديرية (الحصر) — مرجع</span>
+                <div className="hz-wh-figures">
+                  <span>إجمالي الحصر: <b dir="ltr">{moneyText(cost.takeoff)}</b></span>
+                  <span>الفعلي − الحصر: <b dir="ltr">{signedText(cost.difference)}</b></span>
+                  <span>النسبة: <b dir="ltr">{pctText(cost.percent)}</b></span>
+                </div>
+                <p className="hz-hint">
+                  ده تقدير البرنامج لبنود الحصر، مش سعر البيع. الربح بيتحسب على سعر المقايسة اللي فوق، والحصر هنا للمراجعة بس.
+                </p>
+              </div>
+
               <div className="hz-cost-table is-items">
                 <div className="hz-cost-head">
                   <span>الصنف</span>
@@ -184,6 +266,27 @@ export function CostView({ onClose }: { onClose: () => void }) {
                     <span dir="ltr">{moneyText(row.cost)}</span>
                   </div>
                 ))}
+              </div>
+
+              <div className="hz-wh-form">
+                <span className="hz-label">المستخلصات</span>
+                {certsError && <p className="hz-note is-warn">{certsError}</p>}
+                {certs && (
+                  <>
+                    <div className="hz-wh-figures">
+                      <span>عدد المستخلصات: <b dir="ltr">{certs.count}</b></span>
+                      <span>المنفذ من المستخلصات: <b dir="ltr">{moneyText(certs.executed_total)}</b></span>
+                      <span>صافي المستخلصات: <b dir="ltr">{moneyText(certs.net_total)}</b></span>
+                      <span>الخصومات: <b dir="ltr">{moneyText(certs.deductions_total)}</b></span>
+                      {certs.last && <span>آخر مستخلص: <b dir="ltr">#{certs.last.seq} · {certs.last.issued_on}</b></span>}
+                    </div>
+                    <p className="hz-hint">
+                      {certs.count > 0
+                        ? `المستخلصات دي صافيها ${moneyText(certs.net_total)} ج.م، والمنفذ ${moneyText(certs.executed_total)}. التفاصيل والطباعة من زرار «المستخلصات» فوق.`
+                        : 'مفيش مستخلصات للمشروع ده لسه. اعملها من زرار «المستخلصات» فوق.'}
+                    </p>
+                  </>
+                )}
               </div>
 
               <ExpenseBlock
@@ -205,8 +308,8 @@ export function CostView({ onClose }: { onClose: () => void }) {
       <div className="hz-owner">
         <div className="hz-owner-head">
           <div>
-            <span className="hz-owner-title">التكلفة الفعلية</span>
-            <span className="hz-owner-org">المقايسة قصاد اللي اتصرف فعلاً</span>
+            <span className="hz-owner-title">سعر المقايسة والتكلفة الفعلية</span>
+            <span className="hz-owner-org">الربح = سعر المقايسة − التكلفة الفعلية</span>
           </div>
           <FileButton variant="ghost" onClick={onClose}>رجوع للحصر</FileButton>
         </div>
@@ -218,37 +321,199 @@ export function CostView({ onClose }: { onClose: () => void }) {
           <div className="hz-cost-table is-list">
             <div className="hz-cost-head">
               <span>المشروع</span>
-              <span>المقايسة</span>
-              <span>الفعلي</span>
-              <span>الفرق</span>
-              <span>%</span>
+              <span>سعر المقايسة</span>
+              <span>التكلفة الفعلية</span>
+              <span>الربح</span>
+              <span>النسبة</span>
             </div>
             {rows.map((row) => {
-              const diff = (Number(row.actual) || 0) - (Number(row.takeoff) || 0);
-              const pct = Number(row.takeoff) > 0 ? (diff / Number(row.takeoff)) * 100 : null;
+              const loss = row.profit !== null && Number(row.profit) < 0;
               return (
                 <button
                   type="button"
-                  className={`hz-cost-row is-link ${diff > 0 ? 'is-over' : ''}`}
+                  className={`hz-cost-row is-link ${loss ? 'is-over' : ''}`}
                   key={row.id}
                   onClick={() => open(row.id)}
                 >
                   <span className="hz-cost-cell is-name">{row.name}</span>
-                  <span className="hz-cost-cell"><i className="hz-cost-lbl">المقايسة</i><b dir="ltr">{moneyText(row.takeoff)}</b></span>
-                  <span className="hz-cost-cell"><i className="hz-cost-lbl">الفعلي</i><b dir="ltr">{moneyText(row.actual)}</b></span>
-                  <span className="hz-cost-cell"><i className="hz-cost-lbl">الفرق</i><b dir="ltr">{diffText(diff)}</b></span>
-                  <span className="hz-cost-cell"><i className="hz-cost-lbl">النسبة</i><b dir="ltr">{pctText(pct)}</b></span>
+                  <span className="hz-cost-cell">
+                    <i className="hz-cost-lbl">سعر المقايسة</i>
+                    <b dir="ltr">{row.contract_value === null ? 'مش محدد' : moneyText(row.contract_value)}</b>
+                  </span>
+                  <span className="hz-cost-cell"><i className="hz-cost-lbl">التكلفة الفعلية</i><b dir="ltr">{moneyText(row.actual)}</b></span>
+                  <span className="hz-cost-cell"><i className="hz-cost-lbl">الربح</i><b dir="ltr">{row.profit === null ? '—' : signedText(row.profit)}</b></span>
+                  <span className="hz-cost-cell"><i className="hz-cost-lbl">النسبة</i><b dir="ltr">{pctText(row.profit_pct)}</b></span>
                 </button>
               );
             })}
           </div>
         )}
         <p className="hz-hint">
-          الفعلي = مواد خرجت من المخزن للمشروع بسعر الدفعة اللي خرجت منها + المصنعية المسجلة + المصاريف المسجلة.
-          المقايسة هي الإجمالي المحفوظ على المشروع.
+          سعر المقايسة هو اللي بتدخله لكل مشروع. التكلفة الفعلية = مواد خرجت من المخزن للمشروع بسعر الدفعة اللي خرجت منها + المصنعية المسجلة + المصاريف المسجلة.
+          والفرق بينهم ربح المشروع. لو السعر مش محدد، مفيش ربح بيتحسب.
         </p>
       </div>
     </FileCard>
+  );
+}
+
+function ContractBlock({
+  projectId,
+  cost,
+  book,
+  onChanged,
+  busy,
+  setBusy,
+}: {
+  projectId: string;
+  cost: ProjectCost;
+  book: ContractBook | null;
+  onChanged: (message: string) => Promise<void>;
+  busy: string;
+  setBusy: (value: string) => void;
+}) {
+  // القيمة الأساسية اللي بيدخلها هو، وتحتها التغييرات: كل سطر بتاريخه وبيانه
+  // ومبلغه الموجب أو السالب. القيمة الحالية = الأساسية + مجموع التغييرات، وهي
+  // اللي بيتحسب عليها الربح.
+  const [baseText, setBaseText] = useState(cost.contract_base === null ? '' : String(cost.contract_base));
+  const [msg, setMsg] = useState('');
+  const [amount, setAmount] = useState('');
+  const [label, setLabel] = useState('');
+  const [kind, setKind] = useState<'variation' | 'certificate' | 'other'>('variation');
+  const [changedOn, setChangedOn] = useState(today());
+  const [changeNote, setChangeNote] = useState('');
+  const [changeMsg, setChangeMsg] = useState('');
+
+  useEffect(() => {
+    setBaseText(cost.contract_base === null ? '' : String(cost.contract_base));
+  }, [cost.contract_base]);
+
+  async function saveBase() {
+    const parsed = parseAmount(baseText);
+    if (parsed !== null && parsed < 0) { setMsg('سعر المقايسة مش ينفع يكون بالسالب'); return; }
+    setMsg('');
+    setBusy('contract');
+    try {
+      await setContractBase(projectId, parsed);
+      await onChanged(parsed === null ? 'اتشال سعر المقايسة: مفيش ربح هيتحسب لحد ما تحدد سعر' : `اتحفظت القيمة الأساسية: ${moneyText(parsed)} ج.م`);
+    } catch (problem: any) {
+      setMsg(arError(problem));
+    }
+    setBusy('');
+  }
+
+  async function addChange() {
+    const value = parseAmount(amount);
+    if (value === null || value === 0) { setChangeMsg('اكتب مبلغ التغيير، موجب للزيادة أو سالب للخصم'); return; }
+    if (!label.trim()) { setChangeMsg('اكتب البيان: التغيير ده عن إيه'); return; }
+    setChangeMsg('');
+    setBusy('change');
+    try {
+      await addContractChange({ projectId, amount: value, kind, label, changedOn, note: changeNote });
+      setAmount('');
+      setLabel('');
+      setChangeNote('');
+      await onChanged(`اتسجل تغيير في قيمة العقد بمبلغ ${signedText(value)} ج.م`);
+    } catch (problem: any) {
+      setChangeMsg(arError(problem));
+    }
+    setBusy('');
+  }
+
+  async function removeChange(id: string) {
+    setBusy('change-del');
+    try {
+      await deleteContractChange(id);
+      await onChanged('اتحذف التغيير');
+    } catch (problem: any) {
+      await onChanged(arError(problem));
+    }
+    setBusy('');
+  }
+
+  const rows = book?.rows || [];
+
+  return (
+    <div className="hz-wh-form">
+      <span className="hz-label">سعر المقايسة — القيمة الأساسية</span>
+      <div className="hz-fields">
+        <label className="hz-field">
+          <span className="hz-label">القيمة الأساسية (ج.م)</span>
+          <input className="hz-input" inputMode="decimal" dir="ltr" value={baseText} onChange={(event) => setBaseText(event.target.value)} placeholder="0.00" />
+        </label>
+      </div>
+      {msg && <p className="hz-note is-warn">{msg}</p>}
+      <div className="hz-result-actions">
+        <FileButton variant="primary" disabled={busy === 'contract'} onClick={() => void saveBase()}>
+          {busy === 'contract' ? 'بيتحفظ...' : 'احفظ القيمة الأساسية'}
+        </FileButton>
+      </div>
+
+      <span className="hz-label">تغييرات قيمة العقد</span>
+      {rows.length === 0 && <p className="hz-hint">مفيش تغييرات على قيمة العقد. أي أمر تغيير أو تعديل بيتسجل هنا.</p>}
+      {rows.length > 0 && (
+        <div className="hz-cost-entries">
+          {rows.map((row) => (
+            <div className="hz-cost-entry" key={row.id}>
+              <div className="hz-cost-entry-head">
+                <span className="hz-cost-entry-label">{row.label}</span>
+                <b dir="ltr">{signedText(row.amount)}</b>
+              </div>
+              <div className="hz-cost-entry-meta">
+                <span>{(CHANGE_KINDS.find((item) => item.id === row.kind) || CHANGE_KINDS[2]).label}</span>
+                <span dir="ltr">{row.changed_on}</span>
+                {row.note && <span>{row.note}</span>}
+                <FileButton variant="ghost" disabled={busy === 'change-del'} onClick={() => void removeChange(row.id)}>حذف</FileButton>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="hz-fields">
+        <label className="hz-field">
+          <span className="hz-label">التاريخ</span>
+          <input className="hz-input" dir="ltr" type="date" value={changedOn} onChange={(event) => setChangedOn(event.target.value)} />
+        </label>
+        <label className="hz-field">
+          <span className="hz-label">النوع</span>
+          <select className="hz-input" value={kind} onChange={(event) => setKind(event.target.value as 'variation' | 'certificate' | 'other')}>
+            {CHANGE_KINDS.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
+          </select>
+        </label>
+        <label className="hz-field">
+          <span className="hz-label">المبلغ (ج.م) — سالب للخصم</span>
+          <input className="hz-input" inputMode="decimal" dir="ltr" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+        </label>
+      </div>
+      <div className="hz-fields">
+        <label className="hz-field hz-field-wide">
+          <span className="hz-label">البيان</span>
+          <input className="hz-input" value={label} onChange={(event) => setLabel(event.target.value)} placeholder="أعمال إضافية، خصم متفق عليه، ..." />
+        </label>
+        <label className="hz-field hz-field-wide">
+          <span className="hz-label">ملاحظات (اختياري)</span>
+          <input className="hz-input" value={changeNote} onChange={(event) => setChangeNote(event.target.value)} />
+        </label>
+      </div>
+      {changeMsg && <p className="hz-note is-warn">{changeMsg}</p>}
+      <div className="hz-result-actions">
+        <FileButton variant="secondary" disabled={busy === 'change'} onClick={() => void addChange()}>
+          {busy === 'change' ? 'بيتسجل...' : 'أضف التغيير'}
+        </FileButton>
+      </div>
+
+      {book && (
+        <div className="hz-wh-figures">
+          <span>الأساسية: <b dir="ltr">{book.base === null ? 'مش محدد' : moneyText(book.base)}</b></span>
+          <span>التغييرات: <b dir="ltr">{signedText(book.changes_total)}</b></span>
+          <span>القيمة الحالية: <b dir="ltr">{book.current === null ? 'مش محدد' : moneyText(book.current)}</b></span>
+        </div>
+      )}
+      <p className="hz-hint">
+        القيمة الحالية = الأساسية + مجموع التغييرات، والربح بيتحسب عليها. أوامر التغيير المعتمدة (البند الجاي) هتضيف سطور هنا لوحدها.
+      </p>
+    </div>
   );
 }
 

@@ -144,38 +144,46 @@ export function grandHtml(model) {
   ${costHtml(model.cost)}
   ${model.unpriced > 0 ? `<div style="margin-top:8px;font-size:10px;color:#6b625c">\u0641\u064A ${model.unpriced} \u0628\u0646\u062F \u0645\u0646 \u063A\u064A\u0631 \u0633\u0639\u0631\u060C \u0645\u0634 \u062F\u0627\u062E\u0644\u064A\u0646 \u0641\u064A \u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A.</div>` : ""}`;
 }
-// The actual cost beside the takeoff, in the report and in the sheet. Printed
-// only when the cost was loaded: a project whose cost could not be read must not
-// show a zero that reads like "it cost nothing".
+// سعر المقايسة والتكلفة الفعلية والربح، في التقرير والشيت.
+// Printed only when the cost was loaded: a project whose cost could not be read
+// must not show a zero that reads like "it cost nothing". The takeoff is printed
+// underneath as the reference it is, never as the selling price.
 export function costHtml(cost) {
   if (!cost) return "";
-  const diff = Number(cost.difference) || 0;
-  const over = diff > 0;
-  const tone = over ? "#a33a2b" : diff < 0 ? "#0f6b5f" : "#6b625c";
-  const pct = cost.percent === null || cost.percent === void 0 ? "" : ` (${cost.percent > 0 ? "+" : ""}${num(cost.percent, 2)}%)`;
+  const contract = cost.contract_value === null || cost.contract_value === void 0 ? null : Number(cost.contract_value);
+  const profit = cost.profit === null || cost.profit === void 0 ? null : Number(cost.profit);
+  const loss = profit !== null && profit < 0;
+  const tone = loss ? "#a33a2b" : "#0f6b5f";
+  const pct = cost.profit_pct === null || cost.profit_pct === void 0 ? "" : ` (${cost.profit_pct > 0 ? "+" : ""}${num(cost.profit_pct, 2)}%)`;
+  const refDiff = Number(cost.difference) || 0;
+  const refPct = cost.percent === null || cost.percent === void 0 ? "" : ` (${cost.percent > 0 ? "+" : ""}${num(cost.percent, 2)}%)`;
   const line = (label, value) => `<tr><td style="padding:5px 6px;border-bottom:1px solid #ece5dd">${label}</td><td style="padding:5px 6px;border-bottom:1px solid #ece5dd;text-align:left" dir="ltr">${money2(value)}</td></tr>`;
   const items = (cost.items || [])
     .map((row) => `<tr><td style="padding:5px 6px;border-bottom:1px solid #ece5dd">${esc(row.item)}</td><td style="padding:5px 6px;border-bottom:1px solid #ece5dd;text-align:left" dir="ltr">${num(row.qty, 3)} ${esc(row.unit)}</td><td style="padding:5px 6px;border-bottom:1px solid #ece5dd;text-align:left" dir="ltr">${money2(row.cost)}</td></tr>`)
     .join("");
   return `<div style="margin-top:14px;padding:12px 14px;border:1px solid #d8d0c8;border-radius:8px;background:#fbf8f4">
-      <div style="font-size:13px;font-weight:bold;margin-bottom:8px" dir="rtl">التكلفة الفعلية قصاد المقايسة</div>
+      <div style="font-size:13px;font-weight:bold;margin-bottom:8px" dir="rtl">سعر المقايسة والتكلفة الفعلية والربح</div>
       <table style="width:100%;border-collapse:collapse;font-size:11px">
         <tr>
-          <td style="padding:6px;border-bottom:1px solid #e6e1dc">المقايسة</td>
-          <td style="padding:6px;border-bottom:1px solid #e6e1dc">الفعلي</td>
-          <td style="padding:6px;border-bottom:1px solid #e6e1dc">الفرق</td>
+          <td style="padding:6px;border-bottom:1px solid #e6e1dc">سعر المقايسة</td>
+          <td style="padding:6px;border-bottom:1px solid #e6e1dc">التكلفة الفعلية</td>
+          <td style="padding:6px;border-bottom:1px solid #e6e1dc">الربح</td>
         </tr>
         <tr>
-          <td style="padding:7px 6px;font-weight:bold" dir="ltr">${money2(cost.takeoff)}</td>
+          <td style="padding:7px 6px;font-weight:bold" dir="ltr">${contract === null ? "مش محدد" : money2(contract)}</td>
           <td style="padding:7px 6px;font-weight:bold" dir="ltr">${money2(cost.actual)}</td>
-          <td style="padding:7px 6px;font-weight:bold;color:${tone}" dir="ltr">${over ? "+" : ""}${money2(diff)}${pct}</td>
+          <td style="padding:7px 6px;font-weight:bold;color:${tone}" dir="ltr">${profit === null ? "—" : `${profit > 0 ? "+" : ""}${money2(profit)}${pct}`}</td>
         </tr>
       </table>
+      ${contract === null ? `<div style="margin-top:8px;font-size:10.5px;color:#8a5a2b" dir="rtl">سعر المقايسة مش محدد، فمفيش ربح متحسب.</div>` : ""}
       <table style="width:100%;border-collapse:collapse;font-size:11px;margin-top:10px">
         ${line("مواد صُرفت من المخزن", cost.material)}
         ${line("مصنعية مسجلة", cost.labour)}
         ${line("مصاريف مسجلة", cost.expenses)}
       </table>
+      <div style="margin-top:10px;padding-top:8px;border-top:1px dashed #ddd3c7;font-size:10.5px;color:#6b625c" dir="rtl">
+        المقايسة التقديرية (الحصر) — مرجع: <span dir="ltr">${money2(cost.takeoff)}</span> ج.م · الفعلي − الحصر: <span dir="ltr">${refDiff > 0 ? "+" : ""}${money2(refDiff)}${refPct}</span>
+      </div>
       ${items ? `<div style="margin-top:10px;font-size:11px;font-weight:bold" dir="rtl">المواد اللي اتصرفت للمشروع</div>
       <table style="width:100%;border-collapse:collapse;font-size:10.5px;margin-top:4px">${items}</table>` : ""}
       ${cost.unpriced_issues > 0 ? `<div style="margin-top:8px;font-size:10px;color:#8a5a2b" dir="rtl">في ${cost.unpriced_issues} صرف مواد من غير سعر، محسوب بصفر في الفعلي.</div>` : ""}
@@ -677,25 +685,33 @@ export async function buildXlsx(model) {
   if (model.cost) {
     const cost = model.cost;
     rows.push([]);
-    rows.push([{ v: "\u0627\u0644\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0641\u0639\u0644\u064A\u0629 \u0642\u0635\u0627\u062F \u0627\u0644\u0645\u0642\u0627\u064A\u0633\u0629", s: 3 }, null, null, null, null, null, null, null, null, null, null, null, { v: "\u0627\u0644\u0641\u0631\u0642", s: 3 }]);
+    rows.push([{ v: "سعر المقايسة والتكلفة الفعلية والربح", s: 3 }, null, null, null, null, null, null, null, null, null, null, null, { v: "القيمة", s: 3 }]);
     rows.push([
-      { v: "\u0627\u0644\u0645\u0642\u0627\u064A\u0633\u0629", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
-      { v: round2(cost.takeoff), s: 1 }
+      { v: "سعر المقايسة", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
+      { v: cost.contract_value === null || cost.contract_value === void 0 ? "مش محدد" : round2(cost.contract_value), s: 1 }
     ]);
     rows.push([
-      { v: "\u0627\u0644\u0641\u0639\u0644\u064A", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
+      { v: "التكلفة الفعلية", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
       { v: round2(cost.actual), s: 1 }
     ]);
     rows.push([
-      { v: "\u0627\u0644\u0641\u0631\u0642", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
-      { v: round2(cost.difference), s: 1 }
+      { v: "الربح", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
+      { v: cost.profit === null || cost.profit === void 0 ? "—" : round2(cost.profit), s: 1 }
     ]);
-    if (cost.percent !== null && cost.percent !== void 0) {
+    if (cost.profit_pct !== null && cost.profit_pct !== void 0) {
       rows.push([
-        { v: "\u0627\u0644\u0641\u0631\u0642 %", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
-        { v: round2(cost.percent), s: 1 }
+        { v: "نسبة الربح من المقايسة %", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
+        { v: round2(cost.profit_pct), s: 1 }
       ]);
     }
+    rows.push([
+      { v: "المقايسة التقديرية (الحصر) — مرجع", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
+      { v: round2(cost.takeoff), s: 1 }
+    ]);
+    rows.push([
+      { v: "الفعلي − الحصر (مرجع)", s: 1 }, null, null, null, null, null, null, null, null, null, null, null,
+      { v: round2(cost.difference), s: 1 }
+    ]);
     rows.push([{ v: "\u0645\u0648\u0627\u062F \u0645\u0646 \u0627\u0644\u0645\u062E\u0632\u0646", s: 1 }, null, null, null, null, null, null, null, null, null, null, null, { v: round2(cost.material), s: 1 }]);
     rows.push([{ v: "\u0645\u0635\u0646\u0639\u064A\u0629 \u0645\u0633\u062C\u0644\u0629", s: 1 }, null, null, null, null, null, null, null, null, null, null, null, { v: round2(cost.labour), s: 1 }]);
     rows.push([{ v: "\u0645\u0635\u0627\u0631\u064A\u0641 \u0645\u0633\u062C\u0644\u0629", s: 1 }, null, null, null, null, null, null, null, null, null, null, null, { v: round2(cost.expenses), s: 1 }]);

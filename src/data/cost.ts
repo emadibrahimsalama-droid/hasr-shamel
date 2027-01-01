@@ -15,11 +15,19 @@ export interface CostItem {
 
 export interface ProjectCost {
   project_id: string;
+  // سعر المقايسة: what the owner pays. null means not entered yet, and no
+  // profit is computed from a price nobody typed.
+  contract_value: number | null;
+  contract_base: number | null;
+  contract_changes: number;
+  actual: number;
+  profit: number | null;
+  profit_pct: number | null;
+  // المقايسة التقديرية: the app's own takeoff, a reference figure
   takeoff: number;
   material: number;
   labour: number;
   expenses: number;
-  actual: number;
   difference: number;
   percent: number | null;
   unlinked_issues: number;
@@ -28,13 +36,48 @@ export interface ProjectCost {
   items: CostItem[];
 }
 
+// a row of the value's own ledger: a date, what it was for, and a signed amount
+export interface ContractChange {
+  id: string;
+  project_id: string;
+  changed_on: string;
+  label: string;
+  amount: number;
+  kind: 'variation' | 'certificate' | 'other';
+  note: string | null;
+  source_id: string | null;
+  created_by_email: string | null;
+  created_at: string;
+}
+
+export interface ContractBook {
+  project_id: string;
+  // القيمة الأساسية اللي بيدخلها هو
+  base: number | null;
+  changes_total: number;
+  // القيمة الحالية = الأساسية + مجموع التغييرات
+  current: number | null;
+  rows: ContractChange[];
+}
+
+export const CHANGE_KINDS: { id: 'variation' | 'certificate' | 'other'; label: string }[] = [
+  { id: 'variation', label: 'أمر تغيير' },
+  { id: 'certificate', label: 'تعديل مستخلص' },
+  { id: 'other', label: 'غيره' },
+];
+
 export interface ProjectCostRow {
   id: string;
   name: string;
   owner_email: string | null;
   updated_at: string;
-  takeoff: number;
+  contract_value: number | null;
+  contract_base: number | null;
+  contract_changes: number;
   actual: number;
+  profit: number | null;
+  profit_pct: number | null;
+  takeoff: number;
   material: number;
   labour: number;
   expenses: number;
@@ -128,6 +171,53 @@ export async function addProjectExpense(input: {
     .single();
   if (error) throw error;
   return data as ProjectExpense;
+}
+
+// سعر المقايسة: the base value he types. The current value is that base plus
+// every change row, and the profit is measured on the current value — a price
+// that moves with certificates and variation orders has to move the profit too.
+export async function setContractBase(projectId: string, value: number | null): Promise<void> {
+  const { error } = await client().rpc('project_set_contract', {
+    p_project: projectId,
+    p_value: value === null || !Number.isFinite(Number(value)) ? null : Number(value),
+  });
+  if (error) throw error;
+}
+
+export async function fetchContractChanges(projectId: string): Promise<ContractBook> {
+  const { data, error } = await client().rpc('project_contract_changes', { p_project: projectId });
+  if (error) throw error;
+  const book = (Array.isArray(data) ? data[0] : data) as ContractBook | null;
+  if (!book) throw new Error('CONTRACT_CHANGES_EMPTY');
+  return book;
+}
+
+export async function addContractChange(input: {
+  projectId: string;
+  amount: number;
+  kind: 'variation' | 'certificate' | 'other';
+  label: string;
+  changedOn?: string;
+  note?: string;
+}): Promise<ContractChange> {
+  const { data, error } = await client().rpc('project_add_contract_change', {
+    p_project: input.projectId,
+    p_amount: Math.round(Number(input.amount) * 100) / 100,
+    p_kind: input.kind,
+    p_label: input.label?.trim() || null,
+    p_changed_on: input.changedOn || null,
+    p_note: input.note?.trim() || null,
+    p_source: null,
+  });
+  if (error) throw error;
+  const row = (Array.isArray(data) ? data[0] : data) as ContractChange | null;
+  if (!row) throw new Error('CONTRACT_CHANGE_EMPTY');
+  return row;
+}
+
+export async function deleteContractChange(id: string): Promise<void> {
+  const { error } = await client().rpc('project_delete_contract_change', { p_id: id });
+  if (error) throw error;
 }
 
 export async function deleteProjectExpense(id: string): Promise<void> {
