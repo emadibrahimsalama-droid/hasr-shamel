@@ -13,14 +13,14 @@ let logoCache: { url: string; data: string } | null = null;
 // embed it as a data URI: the page rasteriser needs the bytes before it draws.
 import { gridPlanSvg } from './gridPlan';
 
-export async function logoDataUri(url) {
+export async function logoDataUri(url: string): Promise<string> {
   const source = String(url || "");
   if (!source || source.startsWith("data:")) return source;
   if (logoCache && logoCache.url === source) return logoCache.data;
   const response = await fetch(source, { cache: "force-cache" });
   if (!response.ok) return "";
   const blob = await response.blob();
-  const data = await new Promise((resolve, reject) => {
+  const data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ""));
     reader.onerror = () => reject(reader.error);
@@ -192,7 +192,7 @@ export function costHtml(cost) {
     </div>`;
 }
 
-export function measure(html) {
+export function measure(html: string): number {
   const holder = document.createElement("div");
   holder.setAttribute("dir", "rtl");
   holder.style.cssText = `position:fixed;top:-20000px;left:-20000px;width:${CONTENT_W}px;font-family:${FONT};background:#fff;`;
@@ -272,7 +272,7 @@ export function pageHtml(model, blocks, index, total) {
       </div>
   </div>`;
 }
-export function rasterize(html) {
+export function rasterize(html: string): Promise<HTMLCanvasElement> {
   return new Promise((resolve, reject) => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${PAGE_H}"><foreignObject width="100%" height="100%">${html}</foreignObject></svg>`;
     const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
@@ -534,11 +534,11 @@ export function gridSheetRows(plan, meta) {
     rows.push([null, null, { v: `\u0645\u0631\u0627\u062C\u0639\u0629 \u0627\u0644\u0631\u0642\u0645 \u0628\u0637\u0631\u064A\u0642\u0629 \u062B\u0627\u0646\u064A\u0629: ${meta.check}`, s: 1 }]);
   }
   rows.push([]);
-  const header = [{ v: "N \\ E", s: 9 }];
+  const header: { v?: string | number; s: number }[] = [{ v: "N \\ E", s: 9 }];
   for (let i = 0; i < plan.cols; i += 1) header.push({ v: round2(plan.originE + (i + 0.5) * plan.size), s: 9 });
   rows.push(header);
   for (let j = plan.rows - 1; j >= 0; j -= 1) {
-    const line = [{ v: round2(plan.originN + (j + 0.5) * plan.size), s: 9 }];
+    const line: { v?: string | number; s: number }[] = [{ v: round2(plan.originN + (j + 0.5) * plan.size), s: 9 }];
     for (let i = 0; i < plan.cols; i += 1) {
       const cell = plan.cells.find((item) => item.i === i && item.j === j);
       if (!cell || !cell.inside) line.push({ s: 8 });
@@ -789,8 +789,8 @@ export async function buildXlsx(model) {
   if (logo) files.push({ name: "xl/media/logo.png", data: logo });
   return zip(files);
 }
-export function readBase64(blob) {
-  return new Promise((resolve, reject) => {
+export function readBase64(blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const result = String(reader.result || "");

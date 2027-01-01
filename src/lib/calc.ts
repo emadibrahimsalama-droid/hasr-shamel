@@ -44,7 +44,7 @@ export function priceNum(raw) {
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
-export function fmt(value, digits) {
+export function fmt(value, digits = 2) {
   const places = typeof digits === "number" ? digits : 2;
   const n = Number(value);
   if (!Number.isFinite(n)) return "0";

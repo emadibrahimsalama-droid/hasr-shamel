@@ -416,7 +416,7 @@ export function reportModelFrom(norm, projectName, dateLabel, stamp?: { author?:
       });
     });
     if (item.id === "grid") {
-      const g = part.grid || {};
+      const g: any = (part as any).grid || {};
       if (g.survey && g.grid) {
         plan = g.grid;
         const levels = (g.regionDesigns || [])
