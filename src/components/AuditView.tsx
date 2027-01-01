@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from 'react';
 import { FileButton, FileCard } from '../ui/FileKit';
-import { fetchAuditTrail, fetchLocks, lockPrice, unlockPrice, type AuditEntry } from '../data/audit';
+import { fetchAuditTrail, fetchLocks, lockPrice, setItemPrice, unlockPrice, type AuditEntry } from '../data/audit';
 import { arError } from '../lib/errors';
 
 function moneyText(value: number | null | undefined): string {
@@ -52,6 +52,8 @@ export function AuditView({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState('');
+  // the price field of each item: a price has to exist before it can be locked
+  const [prices, setPrices] = useState<Record<string, string>>({});
 
   async function load() {
     try {
@@ -60,6 +62,7 @@ export function AuditView({ onClose }: { onClose: () => void }) {
       // the items and their stored prices come from the warehouse state the app
       // already has; the lock rows say which of them stopped moving
       const state = await readWarehouseItems();
+      setPrices(Object.fromEntries(state.map((item) => [item.id, item.price === null ? '' : String(item.price)])));
       setLocks(
         state.map((item) => ({
           id: item.id,
@@ -82,6 +85,21 @@ export function AuditView({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     void load();
   }, []);
+
+  async function savePrice(row: LockRow) {
+    const text = String(prices[row.id] || '').trim();
+    const value = Number(text.replace(/[,٬\s]/g, ''));
+    if (!text || !Number.isFinite(value) || value < 0) { setNote('اكتب سعر أكبر من صفر للصنف الأول'); return; }
+    setBusy(row.id);
+    try {
+      await setItemPrice(row.id, value);
+      await load();
+      setNote(`اتحفظ سعر ${row.name}: ${moneyText(value)} ج.م`);
+    } catch (problem: any) {
+      setNote(arError(problem));
+    }
+    setBusy('');
+  }
 
   async function toggle(row: LockRow) {
     setBusy(row.id);
@@ -144,6 +162,22 @@ export function AuditView({ onClose }: { onClose: () => void }) {
                     <span className={`hz-var-state ${row.locked ? 'is-approved' : 'is-pending'}`}>{row.locked ? 'مقفول' : 'مفتوح'}</span>
                     <span>{row.unit}</span>
                     {row.locked && row.locked_by && <span>قفله: {row.locked_by} · {whenText(row.locked_at || '')}</span>}
+                  </div>
+                  <div className="hz-fields">
+                    <label className="hz-field">
+                      <span className="hz-label">سعر الوحدة (ج.م)</span>
+                      <input
+                        className="hz-input"
+                        dir="ltr"
+                        inputMode="decimal"
+                        disabled={row.locked}
+                        value={prices[row.id] ?? ''}
+                        onChange={(event) => setPrices((all) => ({ ...all, [row.id]: event.target.value }))}
+                      />
+                    </label>
+                    {!row.locked && (
+                      <FileButton variant="secondary" disabled={busy === row.id} onClick={() => void savePrice(row)}>احفظ السعر</FileButton>
+                    )}
                     <FileButton variant={row.locked ? 'secondary' : 'primary'} disabled={busy === row.id} onClick={() => void toggle(row)}>
                       {row.locked ? 'افتح القفل' : 'اقفل السعر'}
                     </FileButton>
