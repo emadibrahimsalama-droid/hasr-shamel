@@ -108,3 +108,7 @@
 
 /* accounts are created from the owner page, so the sign-up link is gone */
 .hint { display: block; margin-top: 10px; font-size: 12px; color: #8a8078; line-height: 1.7; }
+
+/* the build the phone is running, printed under the login card */
+.build { position: fixed; left: 0; right: 0; bottom: 12px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 10.5px; color: #a8a29e; pointer-events: none; }
+.build bdi { direction: ltr; font-variant-numeric: tabular-nums; }

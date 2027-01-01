@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../data/supabase';
 import { fetchSigninEvents, markSigninEventsSeen, type SigninEvent } from '../data/sessions';
+import { BRAND } from '../brand';
 
 function when(iso: string): string {
   const date = new Date(iso);
@@ -123,6 +124,10 @@ export function AccountMenu({
             <button type="button" className="hz-account-item is-exit" role="menuitem" onClick={() => { setOpen(false); onSignOut(); }}>
               خروج
             </button>
+            <div className="hz-account-foot">
+              <span>النسخة</span>
+              <bdi dir="ltr">{BRAND.build}</bdi>
+            </div>
           </div>
         </>
       )}

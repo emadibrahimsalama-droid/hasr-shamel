@@ -145,6 +145,10 @@ export function LoginScreen() {
           </span>
         )}
       </form>
+      <div className="build">
+        <span>النسخة</span>
+        <bdi dir="ltr">{BRAND.build}</bdi>
+      </div>
     </div>
   );
 }

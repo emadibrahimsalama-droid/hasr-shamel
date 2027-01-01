@@ -21,8 +21,17 @@ const edition: Edition =
 // 260 KB to the bundle, which the phone had to download before the first screen.
 const asset = (file: string) => `${import.meta.env.BASE_URL}brand/${file}`;
 
+// the build this bundle came from: the commit and the minute it was built, so
+// a phone can say which build it is running instead of being guessed at
+export const BUILD = {
+  id: __BUILD_ID__,
+  commit: __BUILD_COMMIT__,
+  at: __BUILD_AT__,
+};
+
 const common = {
   version: '2.0.0',
+  build: BUILD.id,
   ownerPhone: '+201067901050',
   caption: '' as string,
   // the app icon set and the install manifest: each edition ships its own

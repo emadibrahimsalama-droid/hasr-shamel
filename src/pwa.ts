@@ -1,25 +1,61 @@
-// Install support: registers the service worker and exposes Chrome's install
-// prompt so the app can offer it in its own words.
+// Install support: registers the service worker, keeps it checking for a new
+// build, and makes the new build the one on screen.
+//
+// The old build sat on a phone because nothing asked the browser to look for a
+// new worker, and a worker that did arrive waited politely. Now: the worker is
+// checked on load, when the app comes back to the foreground and every few
+// minutes; a new one takes over at once; and the page reloads itself exactly
+// once so the first open after a deploy is the new build.
+
+const CHECK_EVERY_MS = 5 * 60 * 1000;
 
 export function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   if (import.meta.env.DEV) return; // a dev server and a cached shell fight each other
-  // a returning visitor must never sit on an old bundle: when a new worker
-  // takes over, the page reloads once so the new build is what they see
+
+  // a first install claims the page and fires controllerchange too; only a
+  // page that was already under a worker's control reloads
+  const hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloading) return;
+    if (!hadController || reloading) return;
     reloading = true;
     window.location.reload();
   });
-  window.addEventListener('load', () => {
+
+  const start = () => {
     navigator.serviceWorker
       .register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: 'none' })
-      .then((registration) => registration.update().catch(() => undefined))
+      .then((registration) => {
+        const look = () => registration.update().catch(() => undefined);
+        look();
+        // a worker that finished installing while the page is open takes over
+        registration.addEventListener('updatefound', () => {
+          const worker = registration.installing;
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+              worker.postMessage({ type: 'SKIP_WAITING' });
+            }
+          });
+        });
+        if (registration.waiting && navigator.serviceWorker.controller) {
+          registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+        window.setInterval(() => {
+          if (document.visibilityState === 'visible') look();
+        }, CHECK_EVERY_MS);
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') look();
+        });
+      })
       .catch(() => {
         /* installability is a bonus, never a reason for the app to fail */
       });
-  });
+  };
+
+  if (document.readyState === 'complete') start();
+  else window.addEventListener('load', start);
 }
 
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
