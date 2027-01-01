@@ -119,3 +119,15 @@ Create a scoped personal access token in the Supabase dashboard (Account → Acc
 - All of it is computed in `project_certificate_add()` when the certificate is saved, so the row keeps the figures he signed; a later change to the contract value never rewrites an issued certificate. The previous total is the sum of the executed values of the certificates already there, and a progress below what was already certified is refused in Arabic. A certificate has no edit: it is deleted and reissued.
 - `project_certificates(project)` returns the rows with the totals and the project's takeoff; `project_certificate_overview()` is the company list. The screen is `CertificatesView` (top bar → «المستخلصات»), the PDF is `src/lib/certificatePdf.ts` (built on `report.ts`: logo, الأرقام, الخصومات, صافي المستخلص, three signature boxes), and the cost screen carries the certificates summary.
 - **Not verified live yet.** The screen renders (screenshot at 390 px against stubbed data), the PDF builder compiles and is wired, but neither has been exercised against the live database or read back as a PDF file.
+
+## أوامر التغيير (2027-01-01, migration 0036 must be applied to both projects)
+- `project_variations`: رقم داخل المشروع، تاريخ، بيان، مبلغ موجب/سالب، وحالة `approved` / `pending` / `rejected` مع مين قرر وامتى.
+- **الأمر المعتمد بيكتب سطره في `project_contract_changes`** بنفسه (`project_variation_sync`), فالربح في شاشة التكلفة بيتحرك على طول. المعلق بيتسجل ومش بيحرك السعر، والرفض (أو الرجوع لمعلق) بيشيل السطر من الجدول. مفيش سطرين لأمر واحد: التزامن بيحدّث سطر الأمر نفسه بـ `source_id`.
+- الشاشة: «أوامر التغيير» في الشريط العلوي (`VariationsView`) — إجمالي معتمد/معلق/مرفوض، قائمة الأوامر بأزرار اعتمد/ارفض/رجّعه معلق/حذف، ونموذج أمر جديد.
+- ظاهر كمان في المستخلص (جدول «أوامر التغيير المعتمدة» في `certificatePdf`) وفي التقرير والـExcel (`costHtml` + شيت) من `variations_approved` / `variations_pending` اللي `project_cost` بيرجعهم.
+
+## قفل الأسعار وسجل التدقيق (2027-01-01, migration 0037 must be applied to both projects)
+- `price_locks`: صنف بسعر مقفول، ومين قفله وامتى. `warehouse_set_item_price` بيرفض تغيير سعر صنف مقفول لأي حد غير المالك (رسالة عربي فيها اسم اللي قفل). `warehouse_lock_item_price` / `warehouse_unlock_item_price` للمالك.
+- `audit_log` + `audit_row()` trigger على `project_certificates`, `project_expenses`, `project_contract_changes`, `project_variations`, `warehouse_items (price)`, `price_locks`: كل إضافة/حذف/تعديل سعر بيتسجل بملخص عربي، صاحبه، وقته، والمشروع. القراءة من `audit_trail(project, limit)` للمالك والمدير.
+- الشاشة `AuditView` من «حسابي» → «قفل الأسعار وسجل التدقيق»: قفل/فتح سعر كل صنف، وتحته السجل.
+- **مش متجرب حي** (الترحيل لسه ما اتطبقش): اتبنى واتشاف على 390 ببيانات تجريبية.
