@@ -143,7 +143,7 @@ export function OwnerPanel({
           <div className="hz-block">
             <span className="hz-label">صلاحيته</span>
             <div className="hz-chips" role="group" aria-label="الصلاحية">
-              {(['member', 'manager'] as MemberRole[]).map((option) => (
+              {(['member', 'manager', 'consultant'] as MemberRole[]).map((option) => (
                 <button
                   type="button"
                   className={role === option ? 'hz-chip is-on' : 'hz-chip'}
@@ -151,21 +151,27 @@ export function OwnerPanel({
                   onClick={() => setRole(option)}
                   key={option}
                 >
-                  {option === 'manager' ? 'مدير' : 'عضو'}
+                  {option === 'manager' ? 'مدير' : option === 'consultant' ? 'استشاري' : 'عضو'}
                 </button>
               ))}
             </div>
             <span className="hz-hint">
               {role === 'manager'
                 ? 'المدير بيشتغل زي المالك بالظبط: كل المشاريع والبنود والتقارير والمخزن، ويقدر يحذف مشروع للسلة. مفيش له أي صلاحية على الأعضاء — مفيش إضافة ولا حذف ولا تغيير صلاحية.'
-                : 'العضو بيشتغل على مشاريعه هو بس، وبيشوف المخزن حسب وظيفته.'}
+                : role === 'consultant'
+                  ? 'الاستشاري بيشوف قسم الجودة بس، وعلى المشاريع اللي تضيفه عليها من تبويب «الاستشاريون» جوه الجودة. مفيش له أي وصول لتكاليف ولا كميات ولا مقايسات ولا مخزن.'
+                  : 'العضو بيشتغل على مشاريعه هو بس، وبيشوف المخزن حسب وظيفته.'}
             </span>
           </div>
           <FileButton
             variant="primary"
             disabled={busy === 'create'}
             onClick={() => {
-              void run('create', () => createMember(username.trim(), password, job, role), 'تم إنشاء الحساب، وادّيله اسم المستخدم وكلمة السر.').then(() => {
+              void run('create', () => createMember(username.trim(), password, job, role).then((made) => {
+                const label = made?.role === 'consultant' ? 'استشاري' : made?.role === 'manager' ? 'مدير' : 'عضو';
+                setNote(`تم إنشاء الحساب بصلاحية «${label}»، وادّيله اسم المستخدم وكلمة السر.`);
+                return made;
+              }), 'تم إنشاء الحساب، وادّيله اسم المستخدم وكلمة السر.').then(() => {
                 setUsername('');
                 setPassword('');
               });
@@ -189,7 +195,7 @@ export function OwnerPanel({
                     {member.username || member.email}
                   </span>
                   <span className="hz-owner-meta">
-                    {member.role === 'owner' ? 'المالك' : member.disabled_at ? 'موقوف' : member.role === 'manager' ? 'مدير' : JOB_LABEL[member.job || 'engineer']} · {member.projects} مشروع ·
+                    {member.role === 'owner' ? 'المالك' : member.disabled_at ? 'موقوف' : member.role === 'consultant' ? 'استشاري' : member.role === 'manager' ? 'مدير' : JOB_LABEL[member.job || 'engineer']} · {member.projects} مشروع ·
                     آخر دخول {day(member.last_sign_in_at)}
                   </span>
                 </div>
@@ -200,11 +206,13 @@ export function OwnerPanel({
                       className="hz-projects-btn"
                       disabled={busy === member.user_id}
                       onClick={() => {
-                        const next: MemberRole = member.role === 'manager' ? 'member' : 'manager';
+                        // an استشاري goes back to عضو, never straight to مدير: turning
+                        // him into a manager would hand him every project and every cost
+                        const next: MemberRole = member.role === 'manager' ? 'member' : member.role === 'consultant' ? 'member' : 'manager';
                         void run(member.user_id, () => setMemberRole(member.user_id, next), next === 'manager' ? 'بقى مدير: نفس صلاحياتك في الشغل، ومن غير أي صلاحية على الأعضاء.' : 'بقى عضو: بيشتغل على مشاريعه هو بس.');
                       }}
                     >
-                      {member.role === 'manager' ? 'خليه عضو' : 'خليه مدير'}
+                      {member.role === 'manager' || member.role === 'consultant' ? 'خليه عضو' : 'خليه مدير'}
                     </button>
                     <button
                       type="button"

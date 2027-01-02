@@ -666,3 +666,16 @@
   flex-direction: column;
   gap: 12px;
 }
+
+/* the role is written on the row, so a consultant is never mistaken for a member */
+.hz-qc-role {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e3f3ec;
+  color: #0f6b5f;
+  font-size: 9.5px;
+  font-weight: 700;
+  vertical-align: middle;
+}

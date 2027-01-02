@@ -10,7 +10,7 @@ export interface OrgMember {
   user_id: string;
   email: string;
   username: string | null;
-  role: 'owner' | 'manager' | 'member';
+  role: 'owner' | 'manager' | 'member' | 'consultant';
   job: MemberJob | null;
   created_at: string;
   disabled_at: string | null;
@@ -62,7 +62,9 @@ export async function fetchOrgOverview(): Promise<OrgOverview> {
   return data as OrgOverview;
 }
 
-export type MemberRole = 'manager' | 'member';
+// عضو، مدير، أو استشاري: الاستشاري بيشوف قسم الجودة بس على المشاريع اللي هو
+// مضاف عليها، ومفيش له أي وصول لتكاليف ولا كميات ولا مقايسات
+export type MemberRole = 'manager' | 'member' | 'consultant';
 
 export async function createMember(username: string, password: string, job: MemberJob = 'engineer', role: MemberRole = 'member') {
   const { data, error } = await client().rpc('admin_create_member', {
@@ -72,7 +74,7 @@ export async function createMember(username: string, password: string, job: Memb
     p_role: role,
   });
   if (error) throw new Error(error.message || 'تعذر إنشاء الحساب');
-  return data as { user_id: string; username: string; email: string; job: MemberJob };
+  return data as { user_id: string; username: string; email: string; job: MemberJob; role: MemberRole };
 }
 
 // the role is the owner's to set: a manager does the work, a member does their

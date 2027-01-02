@@ -1029,7 +1029,7 @@ function TeamTab({
     try {
       const made = await addConsultant(projectId, email);
       setEmail('');
-      setMsg(made.joined ? `اتضاف ${made.email} على المشروع، وحسابه موجود.` : `اتضاف ${made.email}. أول ما يعمل حساب بنفس الإيميل هيلاقي المشروع.`);
+      setMsg(made.joined ? `اتضاف ${made.email} بصفة استشاري على المشروع، وحسابه موجود.` : `اتضاف ${made.email} بصفة استشاري. أول ما يعمل حساب بنفس الإيميل هيلاقي المشروع.`);
       await load();
     } catch (problem: any) {
       setError(arError(problem));
@@ -1069,7 +1069,10 @@ function TeamTab({
         {rows.map((row) => (
           <div className="hz-qc-team-row" key={row.id}>
             <div className="hz-qc-team-main">
-              <span className="hz-qc-team-mail">{row.email}</span>
+              <span className="hz-qc-team-mail">
+                {row.email}
+                <span className="hz-qc-role">استشاري</span>
+              </span>
               <span className="hz-qc-team-meta">
                 {row.joined ? 'الحساب مربوط' : 'مستني يعمل حساب بنفس الإيميل'}
                 {row.added_by_name ? ` · ضافه ${row.added_by_name}` : ''}
