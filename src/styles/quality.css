@@ -679,3 +679,29 @@
   font-weight: 700;
   vertical-align: middle;
 }
+
+/* on a phone the report's notes column cannot sit beside four other columns:
+   it drops to its own line under the request, still its own field, still
+   labelled, and nothing has to be scrolled sideways to read it */
+@media (max-width: 560px) {
+  .hz-qc-table-head,
+  .hz-qc-table-row {
+    grid-template-columns: 30px minmax(120px, 1fr) 78px 66px;
+    min-width: 0;
+  }
+
+  .hz-qc-table-head > span:last-child {
+    display: none;
+  }
+
+  .hz-qc-table-notes {
+    grid-column: 1 / -1;
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px dashed var(--ds-hairline);
+  }
+
+  .hz-qc-table-notes:empty {
+    display: none;
+  }
+}
