@@ -12,3 +12,4 @@ supabase/.temp/
 !.vscode/extensions.json
 .idea/
 *.tsbuildinfo
+harness/

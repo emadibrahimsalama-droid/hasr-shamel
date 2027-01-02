@@ -67,9 +67,12 @@ export function parseSdr(text: string): SdrParse {
     let n = Number(rest.slice(32, 48).trim());
     let z = Number(rest.slice(48, 64).trim());
 
-    // if that does not read as numbers, take the four leading fields in order
+    // if that does not read as numbers, take the numbers on the line in order:
+    // a comma-separated export and a spaced one both land here, and the record
+    // type letters (TP) are not part of the point id
     if (!Number.isFinite(e) || !Number.isFinite(n) || !Number.isFinite(z)) {
-      const fields = rest.trim().split(/\s+/);
+      const fields = rest.replace(/,/g, ' ').trim().split(/\s+/).filter(Boolean);
+      if (fields.length && /^[A-Za-z]{1,3}$/.test(fields[0])) fields.shift();
       const numbers = fields.map((field) => Number(field)).filter((value) => Number.isFinite(value));
       if (numbers.length >= 3) {
         const tail = numbers.slice(-3);

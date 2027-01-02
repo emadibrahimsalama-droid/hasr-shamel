@@ -2,7 +2,7 @@
 // level, and see the cut and fill of every cell. The plan carries the numbers so
 // the site can be checked against the paper before anything is priced.
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { gridCalc, fmt, parseNum } from '../lib/calc';
 import { parseSdr, parseDxfBoundary, parseBoundaryText, parseLandXml, boundaryArea } from '../lib/survey';
 
@@ -24,6 +24,22 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
   const [boundaryText, setBoundaryText] = useState('');
   const [boundaryEdit, setBoundaryEdit] = useState(false);
   const dragIndex = useRef<number | null>(null);
+  // A picker that opens and comes back with nothing leaves the screen silent.
+  // The phone hides the page while the picker is up, so when the page comes
+  // back with no file chosen the person is told what to try instead.
+  const pendingPick = useRef(false);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !pendingPick.current) return;
+      window.setTimeout(() => {
+        if (!pendingPick.current) return;
+        pendingPick.current = false;
+        setMessage('نافذة اختيار الملف اتقفلت من غير ملف. لو الملف مش ظاهر في النافذة، افتح «الصق محتوى الملف» تحت والصق الكلام، أو نزّل الملف على الجهاز الأول وجرّب تاني.');
+      }, 1500);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
   const [cornerE, setCornerE] = useState('');
   const [cornerN, setCornerN] = useState('');
 
@@ -33,6 +49,10 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
   const active = Math.max(0, Math.min(Number(value.activeRegion) || 0, Math.max(regions.length - 1, 0)));
   const region = regions[active] || null;
   const regionPoints: Array<{ e: number; n: number }> = region && Array.isArray(region.points) ? region.points : [];
+  // a region is only a place to type a design level once it has an outline:
+  // an outline-less region measures nothing, and then the section's own level
+  // is the one that counts (the same fallback the calculation makes)
+  const outlinedRegions = regions.filter((item) => item && Array.isArray(item.points) && item.points.length >= 3).length;
 
   function patchRegion(patch: any) {
     const next = regions.slice();
@@ -60,7 +80,18 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
 
   // Reading a picked file on a phone: Blob.text() is missing on older Android
   // WebViews, so fall back to FileReader, and say what went wrong instead of
-  // staying quiet.
+  // staying quiet. A read that never finishes is reported too, so the person
+  // never sits in front of a screen that does nothing.
+  function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('timeout')), ms);
+      work.then(
+        (value) => { window.clearTimeout(timer); resolve(value); },
+        (error) => { window.clearTimeout(timer); reject(error); },
+      );
+    });
+  }
+
   function readText(file: File): Promise<string> {
     return new Promise((resolve, reject) => {
       if (typeof file.text === 'function') {
@@ -82,19 +113,20 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
   }
 
   async function importFile(file: File | null) {
+    pendingPick.current = false;
     if (!file) {
       console.info('[SDR] no file was chosen');
       setMessage('مافيش ملف اتختار. لو مفيش نافذة اختيار بتفتح، افتح «الصق محتوى الملف» تحت.');
       return;
     }
-    setMessage('');
+    setMessage('بقرا الملف…');
     console.info('[SDR] chosen', { name: file.name || '(بدون اسم)', type: file.type || '(بدون نوع)', size: file.size });
     try {
       if (!file.size) {
         setMessage('الملف فاضي (0 بايت). جرّب تبعته تاني أو تختاره من مكان تاني.');
         return;
       }
-      const text = await readText(file);
+      const text = await withTimeout(readText(file), 30000);
       if (!text.trim()) {
         setMessage('الملف اتقرا لكن مافيهوش نص. اتأكد إنه ملف SDR مش صورة أو PDF.');
         return;
@@ -103,16 +135,33 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
       console.info('[SDR] parsed', { points: parsed.points.length, skipped: parsed.skipped, format: parsed.format, firstLine: text.split(/\r?\n/)[0] });
       if (parsed.points.length < 3) {
         const first = (text.split(/\r?\n/).find((line) => line.trim()) || '').slice(0, 60);
+        // what the file actually holds, so a file in another shape is named
+        // instead of being called empty
+        const codes = new Map<string, number>();
+        for (const raw of text.split(/\r?\n/)) {
+          const line = raw.trim();
+          if (!line) continue;
+          const code = line.slice(0, 2);
+          codes.set(code, (codes.get(code) || 0) + 1);
+        }
+        const summary = Array.from(codes.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 5)
+          .map(([code, count]) => `${code}×${fmt(count, 0)}`)
+          .join(' · ');
         setMessage(
           `الملف اتقرا لكن مافيهوش نقاط SDR صالحة (لقي ${fmt(parsed.points.length, 0)} نقطة). أول سطر في الملف: «${first}». ` +
-            'المطلوب سطور بتبدأ بـ 08TP وفيها رقم النقطة والإحداثي والمنسوب.',
+            (summary ? `السجلات اللي في الملف: ${summary}. ` : '') +
+            'المطلوب سطور بتبدأ بـ 08TP وفيها رقم النقطة والإحداثي والمنسوب. لو السجلات كلها 09F1 أو رموز غريبة، الملف ده رفع خام من الجهاز أو ملف ثنائي — اطلب من المساح يصدّر النقاط (08TP) في ملف SDR33 نصي.',
         );
         return;
       }
+      // the design level is the site's own number, not the file's: a level
+      // typed before the import stays, so importing the shots is enough to get
+      // cut and fill instead of zeros
       onChange({
         survey: parsed.points,
         surveyName: file.name || 'ملف بدون اسم',
-        design: '',
         gridSize: value.gridSize || '5',
         surveyControl: parsed.control.map((point) => point.id),
       });
@@ -263,6 +312,7 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
           استورد ملف SDR
           <input
             type="file"
+            onClick={() => { pendingPick.current = true; }}
             onChange={(event) => {
               const picked = event.target.files && event.target.files[0] ? event.target.files[0] : null;
               void importFile(picked);
@@ -326,6 +376,36 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
             <p className="hz-hint" dir="auto">
               نقاط منسوبها 0.000 ({(value.surveyControl || []).join('، ')}) اتستبعدت من السطح ومن المتوسط: دي نقاط تحكم من غير منسوب، ولو اتحسبت صفر كانت هتشد الأرض لتحت.
             </p>
+          )}
+
+          {/* The level the site is dug to. A survey on its own measures nothing:
+              with no level the section shows zeros, so the field sits right
+              under the file it belongs to instead of hiding behind «أضف منطقة»
+              (which is what made an import look like it stopped). */}
+          {outlinedRegions === 0 && (
+            <div className="hz-fields hz-survey-controls">
+              <label className="hz-field">
+                <span className="hz-label">منسوب التصميم (م)</span>
+                <span className="hz-design-row">
+                  <input
+                    className="hz-input hz-section-design"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={value.design ?? ''}
+                    onChange={(event) => onChange({ design: event.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="hz-account-out hz-design-sign"
+                    aria-label="اقلب إشارة المنسوب"
+                    title="سالب / موجب"
+                    onClick={() => onChange({ design: flipSign(value.design) })}
+                  >
+                    ±
+                  </button>
+                </span>
+              </label>
+            </div>
           )}
 
           <div className="hz-fields hz-survey-controls">
