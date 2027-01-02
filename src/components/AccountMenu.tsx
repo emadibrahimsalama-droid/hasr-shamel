@@ -7,7 +7,15 @@
 
 import { useEffect, useState } from 'react';
 import { supabase } from '../data/supabase';
-import { fetchSigninEvents, markSigninEventsSeen, type SigninEvent } from '../data/sessions';
+import {
+  endOtherSessions,
+  fetchOpenSessions,
+  fetchSigninEvents,
+  markSigninEventsSeen,
+  mySessionId,
+  type OpenSession,
+  type SigninEvent,
+} from '../data/sessions';
 import { BRAND } from '../brand';
 
 function when(iso: string): string {
@@ -39,6 +47,10 @@ export function AccountMenu({
   const [notices, setNotices] = useState(false);
   const [events, setEvents] = useState<SigninEvent[]>([]);
   const [failed, setFailed] = useState(false);
+  // the devices open beside this one; several at once is normal now
+  const [devices, setDevices] = useState<OpenSession[]>([]);
+  const [askOthers, setAskOthers] = useState(false);
+  const [othersMsg, setOthersMsg] = useState('');
 
   async function reload() {
     if (!isOwner) return;
@@ -49,6 +61,17 @@ export function AccountMenu({
       setFailed(true);
     }
   }
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    fetchOpenSessions(mySessionId())
+      .then((list) => alive && setDevices(list))
+      .catch(() => alive && setDevices([]));
+    return () => {
+      alive = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!isOwner) return;
@@ -66,6 +89,7 @@ export function AccountMenu({
   }, [isOwner]);
 
   const unseen = events.filter((event) => !event.seen_at);
+  const others = devices.filter((device) => !device.is_current).length;
 
   async function openNotices() {
     setNotices(true);
@@ -128,6 +152,50 @@ export function AccountMenu({
                 قفل الأسعار وسجل التدقيق
               </button>
             )}
+            <button
+              type="button"
+              className="hz-account-item"
+              role="menuitem"
+              onClick={() => {
+                setOthersMsg('');
+                setAskOthers(true);
+              }}
+            >
+              <span>اخرج من الأجهزة التانية</span>
+              {others > 0 && <span className="hz-account-count">{others}</span>}
+            </button>
+            {askOthers && (
+              <div className="hz-account-confirm" role="alertdialog" aria-label="تأكيد الخروج من الأجهزة التانية">
+                <p>
+                  {others > 0
+                    ? `هتقفل ${others === 1 ? 'جهاز واحد تاني' : `${others} أجهزة تانية`} مفتوحة على حسابك. الجهاز اللي إنت عليه دلوقتي هيفضل مفتوح.`
+                    : 'مفيش أجهزة تانية مفتوحة على حسابك دلوقتي — إنت على جهاز واحد بس.'}
+                </p>
+                <div className="hz-account-confirm-actions">
+                  {others > 0 && (
+                    <button
+                      type="button"
+                      className="hz-account-confirm-yes"
+                      onClick={() => {
+                        void endOtherSessions(mySessionId())
+                          .then((count) => {
+                            setAskOthers(false);
+                            setOthersMsg(count > 0 ? `اتقفلت ${count} جلسة على أجهزة تانية.` : 'مفيش أجهزة تانية كانت مفتوحة.');
+                            void fetchOpenSessions(mySessionId()).then(setDevices).catch(() => {});
+                          })
+                          .catch(() => setOthersMsg('مش قادر أقفل الجلسات دلوقتي — حاول تاني.'));
+                      }}
+                    >
+                      أيوه، اقفلهم
+                    </button>
+                  )}
+                  <button type="button" className="hz-account-confirm-no" onClick={() => setAskOthers(false)}>
+                    رجعني
+                  </button>
+                </div>
+              </div>
+            )}
+            {othersMsg && <p className="hz-account-msg" role="status">{othersMsg}</p>}
             <button type="button" className="hz-account-item is-exit" role="menuitem" onClick={() => { setOpen(false); onSignOut(); }}>
               خروج
             </button>
@@ -147,7 +215,7 @@ export function AccountMenu({
               <button type="button" className="hz-account-out" onClick={() => setNotices(false)}>إغلاق</button>
             </div>
             <p className="hz-notice-note">
-              لما حساب بيدخل من جهاز تاني، الجلسة القديمة بتتقفل على طول، والسطر ده بيقول مين دخل وامتى.
+              لما حسابك يدخل من جهاز جديد، السطر ده بيقول مين دخل وامتى. الأجهزة التانية بتفضل مفتوحة زي ما هي — لو عايز تقفلها، فيه «اخرج من الأجهزة التانية» في حسابي.
             </p>
             {failed && <p className="hz-notice-empty">مش قادر أجيب الإشعارات دلوقتي.</p>}
             {!failed && events.length === 0 && <p className="hz-notice-empty">مفيش دخول من جهاز تاني لحد دلوقتي.</p>}

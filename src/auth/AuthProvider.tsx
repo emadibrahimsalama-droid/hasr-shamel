@@ -24,9 +24,11 @@ interface AuthContextValue {
   clearKicked: () => void;
 }
 
+// Signing in from another device is not a reason to close this one: several
+// devices stay open together. These are the two ways this copy can be ended on
+// purpose, and they say so plainly.
 const KICKED_MESSAGES = {
-  replaced: 'الحساب ده دخل من جهاز تاني، فالجلسة اللي هنا اتقفلت. لو انت اللي بتستخدمه، ادخل تاني من هنا.',
-  ended: 'المالك قفل الجلسة دي من لوحة المالك. لو لسه محتاج تدخل، ادخل تاني باسم المستخدم وكلمة السر.',
+  ended: 'الجلسة دي اتقفلت من جهاز تاني (حد ضغط «اخرج من الأجهزة التانية»، أو المالك قفلها). ادخل تاني لو لسه محتاج.',
   checked: 'الجلسة دي اتقفلت. ادخل تاني باسم المستخدم وكلمة السر لو لسه محتاج.',
 };
 
@@ -76,8 +78,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // One active session per account: claim it on sign-in, watch it while the app
-  // is open, and close this copy the moment another device takes the account.
+  // This device registers its own session and keeps it. Other devices sign in
+  // beside it; this copy closes only when its own session is ended on purpose.
   useEffect(() => {
     if (!supabase || !user) return;
     let alive = true;

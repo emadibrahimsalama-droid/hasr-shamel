@@ -1,10 +1,11 @@
-// One active session per account.
+// A session per device, all of them open at once.
 //
-// Supabase happily keeps a session on every device that ever signed in. A
-// company account that changes hands (a storekeeper's phone, a shared laptop)
-// should not stay open somewhere else, so the app keeps one row per account in
-// active_sessions: whoever signs in last owns it, and every other open copy of
-// the app sees the row change and closes itself.
+// Emad works from a phone and a laptop; being thrown out of one because the
+// other opened is a nuisance, not a safeguard. Every device registers its own
+// row in active_sessions and keeps it. Nothing closes another device on its own:
+// the person can end the other sessions from «حسابي» when they mean to, and the
+// owner can still end one from the owner page. A sign-in from a device that has
+// not been seen before is still recorded, so the notice stays.
 
 import { supabase, isConfigured } from './supabase';
 
@@ -80,17 +81,18 @@ function client() {
   return supabase;
 }
 
-// Claim the account's single session. The database says whether somebody else
-// held it a moment ago, which is what the owner's notification is about.
-export async function startSession(sessionId: string): Promise<{ replaced: boolean }> {
+// Register this device's session. Nothing is taken from another device; the
+// database only notes whether this device has been seen before.
+export async function startSession(sessionId: string): Promise<{ replaced: boolean; deviceSeen: boolean }> {
   const { data, error } = await client().rpc('start_session', {
     p_session_id: sessionId,
     p_device: deviceLabel(),
     p_device_id: deviceId(),
   });
   if (error) throw error;
-  const result = (data || {}) as { replaced?: boolean };
-  return { replaced: Boolean(result.replaced) };
+  const result = (data || {}) as { replaced?: boolean; device_seen?: boolean };
+  // `replaced` is always false now; it is read so an older database still answers
+  return { replaced: Boolean(result.replaced), deviceSeen: Boolean(result.device_seen) };
 }
 
 export async function sessionAlive(sessionId: string): Promise<boolean> {
@@ -99,16 +101,40 @@ export async function sessionAlive(sessionId: string): Promise<boolean> {
   return Boolean(data);
 }
 
+/** end every other device, keep this one: the button in «حسابي» */
+export async function endOtherSessions(sessionId: string): Promise<number> {
+  const { data, error } = await client().rpc('end_other_sessions', { p_session_id: sessionId });
+  if (error) throw error;
+  return Number(data) || 0;
+}
+
+export interface OpenSession {
+  session_id: string;
+  device: string | null;
+  device_id: string | null;
+  signed_in_at: string;
+  updated_at: string;
+  is_current: boolean;
+}
+
+/** which devices are open now, newest first */
+export async function fetchOpenSessions(sessionId: string): Promise<OpenSession[]> {
+  const { data, error } = await client().rpc('my_sessions', { p_session_id: sessionId });
+  if (error) throw error;
+  return (Array.isArray(data) ? data : []) as OpenSession[];
+}
+
 export async function endSession(sessionId: string): Promise<void> {
   if (!supabase || !isConfigured) return;
   await supabase.rpc('end_session', { p_session_id: sessionId });
 }
 
-// Why this copy of the app is closing itself: another device signed in, or the
-// owner ended the session from the owner page.
-export type SessionEnd = 'replaced' | 'ended';
+// Why this copy of the app is closing itself: the person ended this device, or
+// the owner ended it from the owner page. Another device signing in is no longer
+// a reason.
+export type SessionEnd = 'ended';
 
-// Live watch: the moment another device claims the account, this fires.
+// Live watch: this device closes only when its own row goes away.
 export function watchSession(userId: string, sessionId: string, onEnd: (reason: SessionEnd) => void): () => void {
   if (!supabase || !isConfigured) return () => {};
   const channel = supabase
@@ -117,13 +143,12 @@ export function watchSession(userId: string, sessionId: string, onEnd: (reason: 
       'postgres_changes',
       { event: '*', schema: 'public', table: 'active_sessions', filter: `user_id=eq.${userId}` },
       (payload: any) => {
-        // the owner ended the session: the row disappears under this device
+        // the row that disappeared has to be this device's own session: other
+        // devices come and go beside it now, and that is not this one's business
         if (payload?.eventType === 'DELETE') {
-          onEnd('ended');
-          return;
+          const gone = payload?.old?.session_id;
+          if (!gone || gone === sessionId) onEnd('ended');
         }
-        const next = payload?.new?.session_id;
-        if (next && next !== sessionId) onEnd('replaced');
       },
     )
     .subscribe();
