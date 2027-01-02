@@ -60,6 +60,19 @@ export function OwnerPanel({
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  // the account just made: the owner hands these two lines to the person, so
+  // they stay on screen until he closes them, with a copy button each
+  const [made, setMade] = useState<{ username: string; password: string; role: string } | null>(null);
+  const [copied, setCopied] = useState('');
+
+  async function copyText(value: string, key: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(key);
+    } catch {
+      setCopied('');
+    }
+  }
   const [keepProjects, setKeepProjects] = useState(true);
 
   async function run(name: string, work: () => Promise<unknown>, done: string) {
@@ -167,10 +180,12 @@ export function OwnerPanel({
             variant="primary"
             disabled={busy === 'create'}
             onClick={() => {
-              void run('create', () => createMember(username.trim(), password, job, role).then((made) => {
-                const label = made?.role === 'consultant' ? 'استشاري' : made?.role === 'manager' ? 'مدير' : 'عضو';
+              const given = { username: username.trim(), password };
+              void run('create', () => createMember(given.username, given.password, job, role).then((account) => {
+                const label = account?.role === 'consultant' ? 'استشاري' : account?.role === 'manager' ? 'مدير' : 'عضو';
+                setMade({ username: account?.username || given.username, password: given.password, role: label });
                 setNote(`تم إنشاء الحساب بصلاحية «${label}»، وادّيله اسم المستخدم وكلمة السر.`);
-                return made;
+                return account;
               }), 'تم إنشاء الحساب، وادّيله اسم المستخدم وكلمة السر.').then(() => {
                 setUsername('');
                 setPassword('');
@@ -179,6 +194,32 @@ export function OwnerPanel({
           >
             {busy === 'create' ? 'بيتعمل...' : 'أضف العضو'}
           </FileButton>
+          {made && (
+            <div className="hz-creds" role="group" aria-label="بيانات الدخول">
+              <span className="hz-label">بيانات الدخول — {made.role}</span>
+              <div className="hz-creds-row">
+                <span>اسم المستخدم</span>
+                <bdi dir="ltr">{made.username}</bdi>
+                <button type="button" onClick={() => void copyText(made.username, 'user')}>
+                  {copied === 'user' ? 'اتنسخ' : 'انسخ'}
+                </button>
+              </div>
+              <div className="hz-creds-row">
+                <span>كلمة السر</span>
+                <bdi dir="ltr">{made.password}</bdi>
+                <button type="button" onClick={() => void copyText(made.password, 'pass')}>
+                  {copied === 'pass' ? 'اتنسخ' : 'انسخ'}
+                </button>
+              </div>
+              <span className="hz-hint">
+                سلّمهم له ودّيه على شاشة الدخول. ويغيّر كلمة السر بعد أول دخول من «حسابي» ← «كلمة السر»،
+                أو اعمله كلمة سر جديدة من هنا في أي وقت.
+              </span>
+              <button type="button" className="hz-creds-close" onClick={() => { setMade(null); setCopied(''); }}>
+                تم
+              </button>
+            </div>
+          )}
           <span className="hz-hint">
             اسم المستخدم من 3 لـ20 حرف إنجليزي أو أرقام أو . _ - (مثال: ahmed). إنت اللي بتحدد اسم المستخدم وكلمة السر،
             والعضو بيدخل بيهم وبس — ومش يقدر يغيّرهم.
