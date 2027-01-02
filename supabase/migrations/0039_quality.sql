@@ -76,21 +76,6 @@ as $$
     where p.id = p_project and p.deleted_at is null;
 $$;
 
--- a consultant on a project: the row is the permission, and it is claimed by
--- the account whose email matches the invitation
-create or replace function public.is_project_consultant(p_project uuid)
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-    select exists (
-        select 1 from public.project_consultants c
-        where c.project_id = p_project and c.user_id = auth.uid()
-    );
-$$;
-
 -- who may raise and answer requests on the engineer's side: the project's own
 -- author, a manager, and the owner of the company
 create or replace function public.qc_engineer(p_project uuid)
@@ -105,6 +90,47 @@ as $$
         where p.id = p_project
           and p.deleted_at is null
           and (p.owner_id = auth.uid() or public.is_org_manager(p.org_id))
+    );
+$$;
+
+-- ------------------------------------------------- consultants on a project
+create table if not exists public.project_consultants (
+    id             uuid primary key default gen_random_uuid(),
+    org_id         uuid not null references public.organisations (id) on delete cascade,
+    project_id     uuid not null references public.projects (id) on delete cascade,
+    email          text not null,
+    user_id        uuid references auth.users (id) on delete set null,
+    added_by       uuid references auth.users (id) on delete set null,
+    added_by_name  text,
+    created_at     timestamptz not null default now()
+);
+
+create unique index if not exists project_consultants_email_uidx
+    on public.project_consultants (project_id, lower(email));
+create index if not exists project_consultants_user_idx
+    on public.project_consultants (user_id);
+create index if not exists project_consultants_project_idx
+    on public.project_consultants (project_id, created_at);
+
+alter table public.project_consultants enable row level security;
+
+drop policy if exists project_consultants_select on public.project_consultants;
+create policy project_consultants_select on public.project_consultants
+    for select to authenticated
+    using (user_id = auth.uid() or public.qc_engineer(project_id));
+
+-- a consultant on a project: the row is the permission, and it is claimed by
+-- the account whose email matches the invitation
+create or replace function public.is_project_consultant(p_project uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+    select exists (
+        select 1 from public.project_consultants c
+        where c.project_id = p_project and c.user_id = auth.uid()
     );
 $$;
 
@@ -148,32 +174,6 @@ grant execute on function public.is_project_consultant(uuid) to authenticated;
 grant execute on function public.qc_engineer(uuid) to authenticated;
 grant execute on function public.qc_can_read(uuid) to authenticated;
 grant execute on function public.qc_name(uuid) to authenticated;
-
--- ------------------------------------------------- consultants on a project
-create table if not exists public.project_consultants (
-    id             uuid primary key default gen_random_uuid(),
-    org_id         uuid not null references public.organisations (id) on delete cascade,
-    project_id     uuid not null references public.projects (id) on delete cascade,
-    email          text not null,
-    user_id        uuid references auth.users (id) on delete set null,
-    added_by       uuid references auth.users (id) on delete set null,
-    added_by_name  text,
-    created_at     timestamptz not null default now()
-);
-
-create unique index if not exists project_consultants_email_uidx
-    on public.project_consultants (project_id, lower(email));
-create index if not exists project_consultants_user_idx
-    on public.project_consultants (user_id);
-create index if not exists project_consultants_project_idx
-    on public.project_consultants (project_id, created_at);
-
-alter table public.project_consultants enable row level security;
-
-drop policy if exists project_consultants_select on public.project_consultants;
-create policy project_consultants_select on public.project_consultants
-    for select to authenticated
-    using (user_id = auth.uid() or public.qc_engineer(project_id));
 
 -- ------------------------------------------------------------ the requests
 create table if not exists public.qc_requests (
