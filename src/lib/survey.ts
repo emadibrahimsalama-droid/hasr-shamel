@@ -586,6 +586,30 @@ export function tinVolumeFromFaces(
   return volumeOver(points, triangles, design, boundary);
 }
 
+// Cut a polygon that carries a level at each corner along the design plane:
+// keep the part at or above the design (keepAbove) or at or below it. The level
+// is linear along every edge, so the crossing point is interpolated exactly.
+function clipByDepth(poly: Array<{ e: number; n: number; z: number }>, design: number, keepAbove: boolean) {
+  const out: Array<{ e: number; n: number; z: number }> = [];
+  if (!poly.length) return out;
+  const inside = (p: { z: number }) => (keepAbove ? p.z - design >= -1e-12 : p.z - design <= 1e-12);
+  for (let i = 0; i < poly.length; i += 1) {
+    const cur = poly[i];
+    const nxt = poly[(i + 1) % poly.length];
+    const sc = cur.z - design;
+    const sn = nxt.z - design;
+    if (inside(cur)) out.push(cur);
+    const crosses = keepAbove
+      ? (sc > 1e-12 && sn < -1e-12) || (sc < -1e-12 && sn > 1e-12)
+      : (sc > 1e-12 && sn < -1e-12) || (sc < -1e-12 && sn > 1e-12);
+    if (crosses) {
+      const t = sc / (sc - sn);
+      out.push({ e: cur.e + (nxt.e - cur.e) * t, n: cur.n + (nxt.n - cur.n) * t, z: design });
+    }
+  }
+  return out;
+}
+
 function volumeOver(
   points: SurveyPoint[],
   triangles: Tri[],
@@ -620,20 +644,39 @@ function volumeOver(
     );
     const height = longest > 0 ? (Math.abs(det) / longest) : 0;
     if (height < 0.001) continue;
-    const l1 = ((b.n - c.n) * (m.e - c.e) + (c.e - b.e) * (m.n - c.n)) / det;
-    const l2 = ((c.n - a.n) * (m.e - c.e) + (a.e - c.e) * (m.n - c.n)) / det;
-    const l3 = 1 - l1 - l2;
-    let z = l1 * a.z + l2 * b.z + l3 * c.z;
     const lowest = Math.min(a.z, b.z, c.z);
     const highest = Math.max(a.z, b.z, c.z);
-    if (z < lowest) z = lowest;
-    if (z > highest) z = highest;
-    const depth = z - design;
+    // the level of the triangle's plane at any point, kept inside the levels of
+    // its own corners (a sliver's extrapolated plane can fall outside them)
+    const zAt = (e: number, n: number) => {
+      const l1 = ((b.n - c.n) * (e - c.e) + (c.e - b.e) * (n - c.n)) / det;
+      const l2 = ((c.n - a.n) * (e - c.e) + (a.e - c.e) * (n - c.n)) / det;
+      const l3 = 1 - l1 - l2;
+      let z = l1 * a.z + l2 * b.z + l3 * c.z;
+      if (z < lowest) z = lowest;
+      if (z > highest) z = highest;
+      return z;
+    };
     area += m.area;
-    if (depth > 0) cut += depth * m.area;
-    else fill += -depth * m.area;
-    if (z < minGround) minGround = z;
-    if (z > maxGround) maxGround = z;
+    // A triangle that the design plane cuts through is part cut and part fill:
+    // the depth is linear over the triangle, so each side is split off along
+    // the zero line and integrated on its own (area times depth at its centroid).
+    // Taking the sign at the centroid would put the whole triangle on one side.
+    const verts = piece.map((p) => ({ e: p.e, n: p.n, z: zAt(p.e, p.n) }));
+    const cutPiece = clipByDepth(verts, design, true);
+    if (cutPiece.length >= 3) {
+      const cm = polygonMoments(cutPiece);
+      if (cm.area > 1e-12) cut += Math.max(0, zAt(cm.e, cm.n) - design) * cm.area;
+    }
+    const fillPiece = clipByDepth(verts, design, false);
+    if (fillPiece.length >= 3) {
+      const fm = polygonMoments(fillPiece);
+      if (fm.area > 1e-12) fill += Math.max(0, design - zAt(fm.e, fm.n)) * fm.area;
+    }
+    for (const v of verts) {
+      if (v.z < minGround) minGround = v.z;
+      if (v.z > maxGround) maxGround = v.z;
+    }
   }
   if (!(area > 0)) return null;
   return {
