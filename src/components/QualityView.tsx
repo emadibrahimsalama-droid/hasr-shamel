@@ -576,6 +576,16 @@ function RequestDetail({
   }
 
   async function act(kind: 'send' | 'resubmit' | 'accept' | 'accept_notes' | 'reject' | 'close') {
+    // the checks come before `busy` is set: a refused action must leave every
+    // button usable, not lock the form on a message nobody can clear
+    if (kind === 'close' && !reason.trim()) {
+      onError('اكتب سبب الإغلاق.');
+      return;
+    }
+    if ((kind === 'accept_notes' || kind === 'reject') && !note.trim() && !files.length) {
+      onError('اكتب ملاحظاتك أو ارفع ملف قبل القرار.');
+      return;
+    }
     setBusy(kind);
     onError('');
     try {
@@ -591,17 +601,12 @@ function RequestDetail({
         setNote('');
         await onChanged('اتبعت تاني للاستشاري بعد التعديل.');
       } else if (kind === 'close') {
-        if (!reason.trim()) { onError('اكتب سبب الإغلاق.'); return; }
         await closeRequest(request.id, reason.trim());
         setReason('');
         setClosing(false);
         await onChanged('اتقفل الطلب، وبقى في السجل للقراءة بس.');
       } else {
         const decision = kind as QcDecision;
-        if (decision !== 'accept' && !note.trim() && !files.length) {
-          onError('اكتب ملاحظاتك أو ارفع ملف قبل القرار.');
-          return;
-        }
         const ok = await upload();
         if (!ok) return;
         await decideRequest(request.id, decision, note);
