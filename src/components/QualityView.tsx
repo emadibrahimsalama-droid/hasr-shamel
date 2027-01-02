@@ -957,34 +957,33 @@ function ReportTab({
         </div>
       </div>
 
-      <div className="hz-qc-table-wrap">
-        <div className="hz-qc-table">
-          <div className="hz-qc-table-head">
-            <span>م</span>
-            <span>الطلب</span>
-            <span>الحالة</span>
-            <span>التاريخ</span>
-            <span>الملاحظات</span>
-          </div>
-          {rows.map((row) => (
-            <div className="hz-qc-table-row" key={row.id}>
-              <span dir="ltr">{row.seq}</span>
-              <span>
-                {row.title}
-                <em>{row.project_name || ''}{row.element ? ` · ${row.element}` : ''}</em>
-                {row.last_decision_by_name && <em>الاستشاري: {row.last_decision_by_name}</em>}
-              </span>
-              <span><StatusChip status={row.status} /></span>
-              <span dir="ltr">{day(row.created_at)}</span>
-              <span className="hz-qc-table-notes">
-                {row.notes && row.notes.trim() && <span>{row.notes}</span>}
-                {row.last_decision_note && row.last_decision_note.trim() && <em className="is-consultant">{row.last_decision_note}</em>}
-                {!hasNotes(row) && <span className="hz-qc-muted">—</span>}
-              </span>
-            </div>
-          ))}
-          {rows.length === 0 && <p className="hz-hint">مفيش طلبات بالفلتر ده.</p>}
+      <div className="hz-qc-report">
+        <div className="hz-qc-report-head">
+          <span>م</span>
+          <span>الطلب</span>
+          <span>الحالة</span>
+          <span>الاستشاري</span>
+          <span>التاريخ</span>
+          <span>الملاحظات</span>
         </div>
+        {rows.map((row) => (
+          <div className="hz-qc-report-row" key={row.id}>
+            <span className="hz-qc-report-seq" dir="ltr">{row.seq}</span>
+            <span className="hz-qc-report-main">
+              <b>{row.title}</b>
+              <em>{row.project_name || ''}{row.element ? ` · ${row.element}` : ''}</em>
+            </span>
+            <span className="hz-qc-report-status"><StatusChip status={row.status} /></span>
+            <span className="hz-qc-report-consultant">{row.last_decision_by_name || '—'}</span>
+            <span className="hz-qc-report-date" dir="ltr">{day(row.created_at)}</span>
+            <span className="hz-qc-report-notes">
+              {row.notes && row.notes.trim() && <span>{row.notes}</span>}
+              {row.last_decision_note && row.last_decision_note.trim() && <em>{row.last_decision_note}</em>}
+              {!hasNotes(row) && <span className="hz-qc-muted">—</span>}
+            </span>
+          </div>
+        ))}
+        {rows.length === 0 && <p className="hz-hint">مفيش طلبات بالفلتر ده.</p>}
       </div>
 
       {msg && <p className="hz-note">{msg}</p>}

@@ -409,44 +409,6 @@
   color: var(--ds-ink-3);
 }
 
-.hz-qc-table {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.hz-qc-table-head {
-  display: grid;
-  grid-template-columns: 34px 1fr 86px 76px;
-  gap: 6px;
-  padding: 7px 8px;
-  background: var(--ds-muted);
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--ds-ink-2);
-}
-
-.hz-qc-table-row {
-  display: grid;
-  grid-template-columns: 34px 1fr 86px 76px;
-  gap: 6px;
-  padding: 8px;
-  border-top: 1px solid var(--ds-hairline);
-  font-size: 11.5px;
-  color: var(--ds-ink);
-  align-items: start;
-}
-
-.hz-qc-table-row em {
-  display: block;
-  font-style: normal;
-  font-size: 10px;
-  color: var(--ds-ink-3);
-  margin-top: 2px;
-}
-
 .hz-qc-team {
   display: flex;
   flex-direction: column;
@@ -632,30 +594,9 @@
   color: #0f6b5f;
 }
 
-.hz-qc-table-wrap {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
 
-.hz-qc-table-head,
-.hz-qc-table-row {
-  grid-template-columns: 30px minmax(150px, 1fr) 84px 72px minmax(140px, 1fr);
-  min-width: 560px;
-}
 
-.hz-qc-table-notes {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--ds-ink-2);
-}
 
-.hz-qc-table-notes em {
-  font-style: normal;
-  color: #0f6b5f;
-}
 
 .hz-qc-muted {
   color: var(--ds-ink-4);
@@ -680,28 +621,143 @@
   vertical-align: middle;
 }
 
-/* on a phone the report's notes column cannot sit beside four other columns:
-   it drops to its own line under the request, still its own field, still
-   labelled, and nothing has to be scrolled sideways to read it */
-@media (max-width: 560px) {
-  .hz-qc-table-head,
-  .hz-qc-table-row {
-    grid-template-columns: 30px minmax(120px, 1fr) 78px 66px;
-    min-width: 0;
+
+/* التقرير: on a phone every request is a card of its own — title, state,
+   consultant, date and notes — and nothing is cut off or scrolled sideways.
+   From 561px up it becomes the table a wide screen has room for. */
+.hz-qc-report {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hz-qc-report-head {
+  display: none;
+}
+
+.hz-qc-report-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas:
+    "seq status"
+    "main main"
+    "consultant date"
+    "notes notes";
+  gap: 4px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-hairline);
+  border-radius: 12px;
+  background: var(--ds-white);
+  border-right: 3px solid var(--hz-accent, #0f6b5f);
+  font-size: 12px;
+  color: var(--ds-ink);
+}
+
+.hz-qc-report-seq {
+  grid-area: seq;
+  font-size: 11px;
+  color: var(--ds-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.hz-qc-report-status {
+  grid-area: status;
+  justify-self: end;
+}
+
+.hz-qc-report-main {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hz-qc-report-main b {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.hz-qc-report-main em {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--ds-ink-3);
+}
+
+.hz-qc-report-consultant {
+  grid-area: consultant;
+  font-size: 11px;
+  color: var(--ds-ink-2);
+}
+
+.hz-qc-report-date {
+  grid-area: date;
+  justify-self: end;
+  font-size: 10.5px;
+  color: var(--ds-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.hz-qc-report-notes {
+  grid-area: notes;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--ds-hairline);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ds-ink-2);
+}
+
+.hz-qc-report-notes em {
+  font-style: normal;
+  color: #0f6b5f;
+}
+
+@media (min-width: 561px) {
+  .hz-qc-report {
+    gap: 0;
+    border: 1px solid var(--ds-hairline);
+    border-radius: 10px;
+    overflow: hidden;
   }
 
-  .hz-qc-table-head > span:last-child {
-    display: none;
+  .hz-qc-report-head,
+  .hz-qc-report-row {
+    display: grid;
+    grid-template-columns: 34px minmax(150px, 1.6fr) 88px 108px 78px minmax(120px, 1fr);
+    grid-template-areas: none;
+    gap: 6px;
+    align-items: start;
   }
 
-  .hz-qc-table-notes {
-    grid-column: 1 / -1;
-    margin-top: 4px;
-    padding-top: 4px;
-    border-top: 1px dashed var(--ds-hairline);
+  .hz-qc-report-head {
+    padding: 7px 8px;
+    background: var(--ds-muted);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--ds-ink-2);
   }
 
-  .hz-qc-table-notes:empty {
-    display: none;
+  .hz-qc-report-row {
+    border: 0;
+    border-top: 1px solid var(--ds-hairline);
+    border-right: 0;
+    border-radius: 0;
+    padding: 8px;
+  }
+
+  .hz-qc-report-status,
+  .hz-qc-report-date {
+    justify-self: start;
+  }
+
+  .hz-qc-report-notes {
+    margin: 0;
+    padding: 0;
+    border-top: 0;
+    font-size: 11px;
   }
 }
