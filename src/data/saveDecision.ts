@@ -48,10 +48,50 @@ export function hasDoc(doc: AppDoc | null): boolean {
   });
 }
 
+/**
+ * One value in canonical form: keys sorted, empty written one way, a number
+ * written as a number. The same work can come back from the database with its
+ * keys in another order or with "12.40" where the screen had 12.4, and that is
+ * not a difference a person made.
+ */
+function canon(value: any): any {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === '') return null;
+    if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+      const asNumber = Number(trimmed);
+      if (Number.isFinite(asNumber)) return asNumber;
+    }
+    return trimmed;
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'boolean') return value;
+  if (Array.isArray(value)) return value.map(canon);
+  if (typeof value === 'object') {
+    const out: Record<string, any> = {};
+    Object.keys(value).sort().forEach((key) => {
+      const item = canon(value[key]);
+      if (item !== null) out[key] = item;
+    });
+    return out;
+  }
+  return String(value);
+}
+
 /** the part of a document that carries what he typed */
 export function docBody(doc: AppDoc, project: ProjectSummary): string {
   const wire = toWire(doc, project as any);
   return JSON.stringify({ sections: wire.sections, brackets: wire.brackets, lines: wire.lines });
+}
+
+/**
+ * The work itself, in canonical form: two copies with the same fingerprint are
+ * the same work, whatever order the database handed the keys back in.
+ */
+export function docFingerprint(doc: AppDoc, project: ProjectSummary): string {
+  const wire = toWire(doc, project as any);
+  return JSON.stringify(canon({ sections: wire.sections, brackets: wire.brackets, lines: wire.lines }));
 }
 
 /**
@@ -67,7 +107,7 @@ export function decideOpen(remote: AppDoc | null, device: AppDoc | null, project
   const deviceLines = countLines(device);
 
   if (remoteLines > 0 && deviceLines > 0) {
-    if (docBody(device!, project) === docBody(remote!, project)) {
+    if (docFingerprint(device!, project) === docFingerprint(remote!, project)) {
       return { next: remote!, status: 'saved', upload: false, conflict: false };
     }
     return { next: remote!, status: 'conflict', upload: false, conflict: true };

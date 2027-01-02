@@ -25,7 +25,7 @@ import {
   type ProjectSummary,
 } from './projects';
 import { fromWire, toWire, type AppDoc } from './doc';
-import { countLines, decideOpen, docBody, hasDoc } from './saveDecision';
+import { countLines, decideOpen, docBody, docFingerprint, hasDoc } from './saveDecision';
 import { useAuth } from '../auth/AuthProvider';
 
 export type SyncStatus =
@@ -77,6 +77,7 @@ export interface ProjectState {
 
 const PROJECT_KEY = 'hasr-shamel.project';
 const LOCAL_KEY = 'unified-takeoff.v1';
+const SYNC_KEY = 'hasr-shamel.synced';
 const NEW_PROJECT_NAME = 'مشروع جديد';
 
 function delay(ms: number): Promise<void> {
@@ -130,6 +131,7 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
         try {
           await saveProjectDoc(target.id, wire, amount);
           lastSent.current = serialised;
+          writeSynced(target.id, serialised);
           setSavedAt(new Date().toISOString());
           setError(null);
           setStatus('saved');
@@ -174,7 +176,16 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
       hydrated.current = false;
       conflictRef.current = false;
 
-      const decision = decideOpen(remote, device, summary);
+      // the account still holds what this device last wrote, and the device copy
+      // has not been touched since: that is a settled state, not a conflict
+      const lastWritten = syncedFingerprint(summary.id);
+      const settled = Boolean(
+        lastWritten && remote && docFingerprint(remote, summary) === lastWritten && device &&
+          docFingerprint(device, summary) === lastWritten,
+      );
+      const decision = settled
+        ? { next: remote!, status: 'saved' as const, upload: false, conflict: false }
+        : decideOpen(remote, device, summary);
       const next = decision.next;
       const after: SyncStatus = decision.status;
       if (decision.conflict) {
@@ -245,6 +256,20 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
         setStatus('saving');
         const written = await pushDoc(deviceDoc, current);
         if (written) {
+          // the database may hand the same work back in another shape; keep the
+          // device on exactly what the account holds so this cannot come back
+          try {
+            const stored = fromWire(await loadProjectDoc(current.id));
+            if (stored) {
+              writeLocal(stored, current.id);
+              setDataState(stored);
+              dataRef.current = stored;
+              lastSent.current = docBody(stored, current);
+              writeSynced(current.id, docFingerprint(stored, current));
+            }
+          } catch {
+            /* the save already landed; the copy on the device stays as it was */
+          }
           setConflictInfo(null);
           setBackup(backupAt(current.id));
           deviceRef.current = null;
@@ -264,6 +289,7 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
       dataRef.current = remoteDoc;
       writeLocal(remoteDoc, current.id);
       lastSent.current = docBody(remoteDoc, current);
+      writeSynced(current.id, docFingerprint(remoteDoc, current));
       clearDeviceBackup(current.id);
       setBackup(null);
       setConflictInfo(null);
@@ -495,6 +521,23 @@ export function deviceBackup(projectId: string): { at: string; doc: AppDoc } | n
     const value = JSON.parse(raw);
     if (value && value.doc) return { at: String(value.at || ''), doc: value.doc as AppDoc };
     return { at: '', doc: value as AppDoc };
+  } catch {
+    return null;
+  }
+}
+
+/** what the account was holding the last time this device wrote it */
+function writeSynced(projectId: string, fingerprint: string) {
+  try {
+    window.localStorage.setItem(SYNC_KEY + '.' + projectId, fingerprint);
+  } catch {
+    /* private mode: nothing to remember */
+  }
+}
+
+function syncedFingerprint(projectId: string): string | null {
+  try {
+    return window.localStorage.getItem(SYNC_KEY + '.' + projectId);
   } catch {
     return null;
   }
