@@ -134,7 +134,11 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
       const parsed = parseSdr(text);
       console.info('[SDR] parsed', { points: parsed.points.length, skipped: parsed.skipped, format: parsed.format, firstLine: text.split(/\r?\n/)[0] });
       if (parsed.points.length < 3) {
-        const first = (text.split(/\r?\n/).find((line) => line.trim()) || '').slice(0, 60);
+        // a binary file reads as control characters: show the line and the
+        // record codes as readable text, never as raw bytes on the screen
+        const readable = (value: string) =>
+          value.replace(/[\u0000-\u001F\u007F-\u009F]/g, '·').replace(/\s+/g, ' ').trim();
+        const first = readable((text.split(/\r?\n/).find((line) => line.trim()) || '').slice(0, 60));
         // what the file actually holds, so a file in another shape is named
         // instead of being called empty
         const codes = new Map<string, number>();
@@ -147,7 +151,7 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
         const summary = Array.from(codes.entries())
           .sort((a, b) => b[1] - a[1])
           .slice(0, 5)
-          .map(([code, count]) => `${code}×${fmt(count, 0)}`)
+          .map(([code, count]) => `${readable(code)}×${fmt(count, 0)}`)
           .join(' · ');
         setMessage(
           `الملف اتقرا لكن مافيهوش نقاط SDR صالحة (لقي ${fmt(parsed.points.length, 0)} نقطة). أول سطر في الملف: «${first}». ` +
