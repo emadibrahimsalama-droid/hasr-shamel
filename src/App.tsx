@@ -12,6 +12,7 @@ import { CostView } from './components/CostView';
 import { CertificatesView } from './components/CertificatesView';
 import { VariationsView } from './components/VariationsView';
 import { AuditView } from './components/AuditView';
+import { QualityView } from './components/QualityView';
 import { AccountMenu } from './components/AccountMenu';
 import { TopBar } from './components/TopBar';
 import type { FinanceItem } from './components/FinanceMenu';
@@ -19,6 +20,7 @@ import { ConflictPanel } from './components/ConflictPanel';
 import { SurveyImport } from './components/GridSurvey';
 import { fetchMyAccess, fetchOrgOverview, type MyAccess, type OrgOverview, type OrgProject } from './data/org';
 import { deleteProject, listProjectBin, loadProjectDoc, restoreProject } from './data/projects';
+import { unreadCount } from './data/quality';
 import { recordReport, type ReportStamp } from './data/reports';
 import { fetchInterlockRates, fetchPileRates, rateKey, saveInterlockRate, savePileRate } from './data/rates';
 import type { WireDoc } from './data/doc';
@@ -591,7 +593,7 @@ function GridForm({ value, onChange }) {
   const g = gridCalc(value);
   return <div className={"hz-block hz-grid"}>{<SurveyImport value={value} onChange={onChange} />}{!g.survey && <Fragment>{<span className={"hz-label"}>قراءات المناسيب</span>}{<textarea className={"hz-text hz-grid-readings"} dir={"ltr"} rows={5} value={value.readings || ""} placeholder={"12.40 12.10 11.95 11.80 ..."} onChange={(event) => onChange({ readings: event.target.value })} />}{<span className={"hz-hint"}>اكتب كل القراءات مرة واحدة، وبين كل قراءة وقراءة مسافة. البرنامج بيعدّها ويجمعها ويقسم على عددها لوحده. أو استورد ملف الرفع المساحي فوق وتتحسب شبكة كاملة.</span>}{<div className={"hz-fields"}>{<Field label={"منسوب الحفر (م)"} value={value.level || ""} placeholder={"11.50"} onKey={undefined} onChange={(event) => onChange({ level: event.target.value })} />}{<Field label={"مساحة الموقع (م²)"} value={value.area || ""} placeholder={"600"} onKey={undefined} onChange={(event) => onChange({ area: event.target.value })} />}</div>}</Fragment>}{<div className={"hz-extra"}>{<Field label={"سعر المتر المكعب (ج.م)"} value={value.price || ""} placeholder={"اختياري"} onKey={undefined} onChange={(event) => onChange({ price: event.target.value })} />}{<Field label={"انتفاش %"} value={value.factor || ""} placeholder={"0"} onKey={undefined} onChange={(event) => onChange({ factor: event.target.value })} />}{<Field label={"مصنعية المتر المكعب (ج.م)"} value={value.labor || ""} placeholder={"اختياري"} onKey={undefined} onChange={(event) => onChange({ labor: event.target.value })} />}</div>}{<div className={"hz-grid-out"}>{g.survey ? <Fragment>{<span>حفر <b>{fmt(g.cut, 2)}</b> م³</span>}{<span>ردم <b>{fmt(g.fill, 2)}</b> م³</span>}{<span>الصافي <b>{fmt(g.net, 2)}</b> م³</span>}{<span>بعد الانتفاش <b>{fmt(g.buy, 2)}</b> م³</span>}{<span>التكلفة <b>{money(g.total)}</b> ج.م</span>}</Fragment> : <Fragment>{<span>عدد القراءات <b>{fmt(g.count, 0)}</b></span>}{<span>المتوسط <b>{fmt(g.avg, 3)}</b> م</span>}{<span>العمق <b>{fmt(Math.max(g.depth, 0), 3)}</b> م</span>}{<span>الكمية <b>{fmt(g.cut, 2)}</b> م³</span>}{<span>بعد الانتفاش <b>{fmt(g.buy, 2)}</b> م³</span>}{<span>التكلفة <b>{money(g.total)}</b> ج.م</span>}</Fragment>}</div>}{!g.survey && g.depth < 0 && <p className={"hz-error"} role={"alert"}>المنسوب أعلى من متوسط القراءات، فمفيش حفر بالحسبة دي.</p>}{g.survey && g.cut === 0 && g.fill === 0 && <p className={"hz-error"} role={"alert"}>منسوب التصميم مساوي للأرض في كل الخانات، فمفيش حفر ولا ردم. غيّر منسوب التصميم.</p>}</div>;
 }
-export function App() {
+export function TakeoffShell() {
   useAppMetas();
   const { user, signOut, recovery } = useAuth();
   const totalRef = useRef(0);
@@ -614,6 +616,9 @@ export function App() {
   const [showCerts, setShowCerts] = useState(false);
   const [showVars, setShowVars] = useState(false);
   const [showAudit, setShowAudit] = useState(false);
+  const [showQuality, setShowQuality] = useState(false);
+  // the count on the quality button: what came back and nobody has read yet
+  const [qcUnread, setQcUnread] = useState(0);
   const [review, setReview] = useState<{ doc: WireDoc; email: string } | null>(null);
   useEffect(() => {
     if (!user) { setOrg(null); setAccess(null); setShowOwner(false); setReview(null); setShowStore(false); return; }
@@ -621,6 +626,16 @@ export function App() {
     fetchOrgOverview().then((value) => { if (live) setOrg(value); }).catch(() => { if (live) setOrg(null); });
     fetchMyAccess().then((value) => { if (live) setAccess(value); }).catch(() => { if (live) setAccess(null); });
     return () => { live = false; };
+  }, [user]);
+  useEffect(() => {
+    if (!user) { setQcUnread(0); return; }
+    let live = true;
+    const tick = () => {
+      unreadCount().then((value) => { if (live) setQcUnread(value); }).catch(() => { /* a failed count is not a failure */ });
+    };
+    tick();
+    const timer = window.setInterval(tick, 60000);
+    return () => { live = false; window.clearInterval(timer); };
   }, [user]);
   const [drafts, setDrafts] = useState(EMPTY_DRAFTS);
   // the last price he used for each interlock thickness, kept per company and
@@ -1006,6 +1021,16 @@ export function App() {
   if (review) {
     return <ReviewView doc={review.doc} ownerEmail={review.email} onClose={() => setReview(null)} />;
   }
+  if (showQuality) {
+    return (
+      <QualityView
+        onClose={() => {
+          setShowQuality(false);
+          unreadCount().then(setQcUnread).catch(() => { /* keep the last count */ });
+        }}
+      />
+    );
+  }
   if (showAudit && (access?.is_manager || access?.is_owner)) {
     return <AuditView onClose={() => setShowAudit(false)} />;
   }
@@ -1065,7 +1090,7 @@ export function App() {
       />
     );
   }
-  return <FileCard lang={"ar"} dir={"rtl"}>{<div className={"hz-logo"}>{<img src={BRAND.logo} alt={BRAND.logoAlt} width={360} height={226} />}{BRAND.caption ? <span className={"hz-logo-caption"}>{BRAND.caption}</span> : null}</div>}{<TopBar store={access?.warehouse ? { onOpen: () => setShowStore(true) } : undefined} finance={financeItems} account={<AccountMenu email={user ? user.email || "" : ""} state={syncStatus === "saving" ? "بيتحفظ..." : syncStatus === "error" ? "الحفظ مش شغال دلوقتي" : savedAt ? "محفوظ على حسابك" : ""} isOwner={Boolean(access?.is_owner)} canOwner={Boolean(access?.is_owner)} onPassword={() => setShowPassword(true)} onOwner={() => setShowOwner(true)} onAudit={access?.is_manager || access?.is_owner ? () => setShowAudit(true) : undefined} onSignOut={() => void signOut()} />} />}{syncStatus !== 'local' && <div className={"hz-savebar"} data-state={syncStatus} role={"status"}>{<span className={"hz-savebar-text"}>{saveLabel}</span>}{syncStatus !== 'conflict' && <button type={"button"} className={"hz-savebar-btn"} onClick={() => void saveNow()} disabled={syncStatus === 'saving'}>{saveAction}</button>}</div>}{syncStatus === 'conflict' && conflictInfo && <ConflictPanel info={conflictInfo} projectName={project ? project.name : ""} busy={settling} onResolve={(choice) => { setSettling(true); void resolveConflict(choice).finally(() => setSettling(false)); }} />}{<ProjectsBar projects={projects} current={project} disabled={syncStatus === "loading"} onOpen={(id) => void switchProject(id)} onNew={(name) => void createNewProject(name)} onRename={(name) => void renameCurrent(name)} onDelete={() => void deleteCurrent()} />}{<Header title={APP_TITLE} fact={grand.cost > 0 ? `${money(grand.cost)} \u062C.\u0645` : void 0} factKnown={grand.cost > 0} intro={<Fragment>{<span className={"hz-company"}>{COMPANY}</span>}{<span className={"hz-byline"}>{<bdi dir={"rtl"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}</span>}برنامج واحد لكل بنود الحصر: ميزانية شبكية وحفر وإحلال وحديد وخرسانة وكهرباء وسباكة وتشطيبات ونجارة. كل قسم بوحدته وبأقواسه، وعلامة = بتجمع الأقسام كلها في تقرير واحد بإجمالي عام.</Fragment>} />}{<Group label={"\u0627\u0644\u0642\u0633\u0645"} heading={sectionDef(active).title}>{<div className={"hz-tabs"} role={"tablist"} aria-label={"\u0627\u0644\u0623\u0642\u0633\u0627\u0645"}>{SECTIONS.map((item) => {
+  return <FileCard lang={"ar"} dir={"rtl"}>{<div className={"hz-logo"}>{<img src={BRAND.logo} alt={BRAND.logoAlt} width={360} height={226} />}{BRAND.caption ? <span className={"hz-logo-caption"}>{BRAND.caption}</span> : null}</div>}{<TopBar quality={{ onOpen: () => setShowQuality(true), unread: qcUnread }} store={access?.warehouse ? { onOpen: () => setShowStore(true) } : undefined} finance={financeItems} account={<AccountMenu email={user ? user.email || "" : ""} state={syncStatus === "saving" ? "بيتحفظ..." : syncStatus === "error" ? "الحفظ مش شغال دلوقتي" : savedAt ? "محفوظ على حسابك" : ""} isOwner={Boolean(access?.is_owner)} canOwner={Boolean(access?.is_owner)} onPassword={() => setShowPassword(true)} onOwner={() => setShowOwner(true)} onAudit={access?.is_manager || access?.is_owner ? () => setShowAudit(true) : undefined} onSignOut={() => void signOut()} />} />}{syncStatus !== 'local' && <div className={"hz-savebar"} data-state={syncStatus} role={"status"}>{<span className={"hz-savebar-text"}>{saveLabel}</span>}{syncStatus !== 'conflict' && <button type={"button"} className={"hz-savebar-btn"} onClick={() => void saveNow()} disabled={syncStatus === 'saving'}>{saveAction}</button>}</div>}{syncStatus === 'conflict' && conflictInfo && <ConflictPanel info={conflictInfo} projectName={project ? project.name : ""} busy={settling} onResolve={(choice) => { setSettling(true); void resolveConflict(choice).finally(() => setSettling(false)); }} />}{<ProjectsBar projects={projects} current={project} disabled={syncStatus === "loading"} onOpen={(id) => void switchProject(id)} onNew={(name) => void createNewProject(name)} onRename={(name) => void renameCurrent(name)} onDelete={() => void deleteCurrent()} />}{<Header title={APP_TITLE} fact={grand.cost > 0 ? `${money(grand.cost)} \u062C.\u0645` : void 0} factKnown={grand.cost > 0} intro={<Fragment>{<span className={"hz-company"}>{COMPANY}</span>}{<span className={"hz-byline"}>{<bdi dir={"rtl"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}</span>}برنامج واحد لكل بنود الحصر: ميزانية شبكية وحفر وإحلال وحديد وخرسانة وكهرباء وسباكة وتشطيبات ونجارة. كل قسم بوحدته وبأقواسه، وعلامة = بتجمع الأقسام كلها في تقرير واحد بإجمالي عام.</Fragment>} />}{<Group label={"\u0627\u0644\u0642\u0633\u0645"} heading={sectionDef(active).title}>{<div className={"hz-tabs"} role={"tablist"} aria-label={"\u0627\u0644\u0623\u0642\u0633\u0627\u0645"}>{SECTIONS.map((item) => {
         const count = liveNorm[item.id].brackets.reduce(
           (total, bracket) => total + (bracket.lines || []).length,
           0
@@ -1102,4 +1127,73 @@ export function App() {
         const groups = sectionGroups(item.id, data2);
         return <div className={"hz-sec"} key={item.id}>{<div className={"hz-sec-head"}>{<span className={"hz-sec-title"}>{item.title}</span>}{(part.lines > 0 || part.totalQty > 0) && <span className={"hz-sec-qty"}>{<Parts parts={sectionHeadline(item.id, part)} />}</span>}</div>}{(part.lines > 0 || part.cost > 0) && <Fragment>{<div className={"hz-sec-meta"}>{<span>{part.lines > 0 ? itemsPhrase(part.lines) : "\u0643\u0645\u064A\u0629 \u0643\u0644\u064A\u0629"}</span>}{part.cost > 0 && <Fragment>{<span className={"hz-sep"}>•</span>}{<span>{<Money value={part.cost} />} ج.م</span>}</Fragment>}{part.priced < part.lines && <Fragment>{<span className={"hz-sep"}>•</span>}{<span>في بنود من غير سعر</span>}</Fragment>}</div>}{groups.map((group) => <div className={"hz-rep"} key={group.key}>{<div className={"hz-rep-head"}>{<span className={"hz-rep-name"}>{group.label}</span>}{<span className={"hz-rep-qty"}>{<Num value={group.qty} digits={group.digits} />}{<Unit>{group.unit}</Unit>}</span>}</div>}{<div className={"hz-rep-meta"}>{<span>{itemsPhrase(group.lines.length)}</span>}{group.priced > 0 && <Fragment>{<span className={"hz-sep"}>•</span>}{<span>{<Money value={group.cost} />} ج.م</span>}</Fragment>}</div>}{<ul className={"hz-lens"}>{group.lines.map((entry, index) => <li key={index}>{<Parts parts={entry.parts} />}</li>)}</ul>}</div>)}{item.id === "concrete" && part.settings.mix.filled && <div className={"hz-mix-report"}>{<div className={"hz-mix-report-head"}>{<span>تكلفة متر الخرسانة</span>}{<span>{<Money value={part.settings.mix.total} />} ج.م / م³</span>}</div>}{part.settings.mix.lines.map((line) => <div className={"hz-mix-report-row"} key={line.id}>{<span className={"hz-mix-report-name"}>{line.label}</span>}{<span className={"hz-mix-report-cell"}>{<Num value={line.qty} digits={2} />}{<Unit>{line.unit}</Unit>}</span>}{<span className={"hz-mix-report-cell"}>{<Num value={line.price} digits={Number.isInteger(line.price) ? 0 : 2} />} / {line.priceUnit}</span>}{<span className={"hz-mix-report-cost"}>{<Money value={line.cost} />} ج.م</span>}</div>)}</div>}{sectionNotes(item.id, part).map((note, index) => <p className={"hz-note"} key={index}>{note}</p>)}</Fragment>}</div>;
       })}</div>}{reportActions}{fileMsg && <p className={"hz-copymsg"} role={"status"}>{fileMsg}</p>}{inFrame() && <p className={"hz-hint"}>التحميل من داخل صفحة العرض ممكن المتصفح يمنعه. نزّل نسخة البرنامج وافتحها من عندك، التحميل بيشتغل منها على طول.</p>}{copyMsg && <p className={"hz-copymsg"} role={"status"}>{copyMsg}</p>}{showText && <textarea ref={textRef} className={"hz-text"} readOnly dir={"rtl"} rows={10} value={text} onFocus={(event) => (event.target as HTMLTextAreaElement).select()} onClick={(event) => (event.target as HTMLTextAreaElement).select()} />}</div>}</Group>}{<Group label={"\u0627\u0644\u0648\u062D\u062F\u0627\u062A"} heading={"\u0643\u0644 \u0642\u0633\u0645 \u0628\u064A\u062D\u0633\u0628 \u0625\u0632\u0627\u064A"}>{<Callout title={"\u0642\u0628\u0644 \u0645\u0627 \u062A\u0639\u062A\u0645\u062F \u0627\u0644\u0623\u0631\u0642\u0627\u0645"} tone={"note"}>{<Paragraph>الحديد: القطر والعدد والطول بالمتر، والوزن = الطول × (القطر² ÷ 162) لكل قطر، والوصلة والهالك زيادات اختيارية، وسعر الطن اختياري. الخرسانة: كل سطر عنصر بعدده وأبعاده، والحجم = العدد × الطول × العرض × الارتفاع، والخوازيق بالعدد والقطر والعمق وحجمها أسطوانة، وحوائط الساند بالطول والارتفاع والسمك. التشطيبات: بنود المساحات بالمتر المربع (العدد × الطول × العرض) وبنود العدد بالقطعة، والهالك على المساحات بس. الكهرباء والسباكة: النقط والقطع بالعدد، والمواسير والأسلاك بالمتر الطولي (العدد × الطول) ومعاها القطر أو المقاس. النجارة: الأبواب بالعدد، والشبابيك بالمتر المربع، والمطابخ والدواليب بالمتر الطولي، والسعر والمصنعية على الوحدة.</Paragraph>}</Callout>}{<Caption>الأسعار انت اللي بتكتبها، والبرنامج مش عارف أسعار السوق.</Caption>}</Group>}{<Closing>ثمانية بنود في برنامج واحد، وكل قسم بوحدته والتقرير بيجمعهم بإجمالي عام بالجنيه. والتقرير بيتنسخ نص، وبيتنزل ملف PDF وملف إكسل. {syncStatus === 'saved' ? "\u0627\u0644\u0628\u0646\u0648\u062F \u0648\u0627\u0644\u0623\u0633\u0639\u0627\u0631 \u0645\u062D\u0641\u0648\u0638\u0629 \u0639\u0644\u0649 \u062D\u0633\u0627\u0628\u0643\u060C \u0648\u0628\u062A\u0641\u0636\u0644 \u0645\u0648\u062C\u0648\u062F\u0629 \u0639\u0644\u0649 \u0623\u064A \u062C\u0647\u0627\u0632 \u062A\u062F\u062E\u0644 \u0645\u0646\u0647." : persists ? "\u0627\u0644\u062A\u063A\u064A\u064A\u0631\u0627\u062A \u0644\u0633\u0647 \u0645\u0634 \u0645\u062D\u0641\u0648\u0638\u0629 \u0639\u0644\u0649 \u062D\u0633\u0627\u0628\u0643. \u062F\u0648\u0633 \u00AB\u062D\u0641\u0638 \u0639\u0644\u0649 \u062D\u0633\u0627\u0628\u064A\u00BB \u0641\u0648\u0642." : "\u0627\u0644\u062D\u0641\u0638 \u0645\u0634 \u0645\u062A\u0627\u062D \u0641\u064A \u0627\u0644\u0635\u0641\u062D\u0629 \u062F\u064A\u060C \u0641\u0627\u0644\u0623\u0631\u0642\u0627\u0645 \u0628\u062A\u0641\u0636\u0644 \u0637\u0648\u0644 \u0645\u0627 \u0627\u0644\u0635\u0641\u062D\u0629 \u0645\u0641\u062A\u0648\u062D\u0629 \u0628\u0633. \u0646\u0632\u0651\u0644 \u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0648\u0627\u0641\u062A\u062D\u0647 \u0645\u0646 \u0639\u0646\u062F\u0643 \u0639\u0634\u0627\u0646 \u062A\u062A\u062D\u0641\u0638."}</Closing>}{syncStatus === "error" && <p className={"hz-error"}>مش قادر أحفظ على السيرفر: {syncError}</p>}{<div className={"hz-bar-spacer"} aria-hidden={"true"} />}{<div className={"hz-bottombar"}>{<div className={"hz-bottombar-row"}>{<FileButton variant={"primary"} onClick={openReport}>التقرير</FileButton>}{<FileButton variant={"secondary"} onClick={downloadPdf} disabled={busy === "pdf"}>{busy === "pdf" ? "..." : "PDF"}</FileButton>}{<FileButton variant={"secondary"} onClick={downloadXlsx} disabled={busy === "xlsx"}>{busy === "xlsx" ? "..." : "Excel"}</FileButton>}</div>}{fileMsg && <p className={"hz-copymsg"} role={"status"}>{fileMsg}</p>}</div>}</FileCard>;
+}
+
+// ---------------------------------------------------------------- the shells
+// A consultant's app: the quality section on its own, with his account and a way
+// out. He never reaches the takeoff — the database would refuse him the rows
+// anyway, and this shell does not render the screens at all.
+function ConsultantShell({ email }: { email: string }) {
+  const { signOut } = useAuth();
+  return (
+    <FileCard lang="ar" dir="rtl">
+      <div className="hz-qc-shell">
+        <div className="hz-qc-shell-head">
+          <div className="hz-qc-shell-brand">
+            <img src={BRAND.logo} alt={BRAND.logoAlt} width={200} height={126} />
+            <span className="hz-qc-shell-title">قسم الجودة</span>
+            <span className="hz-qc-shell-sub">{BRAND.company}{email ? ` · ${email}` : ''}</span>
+          </div>
+          <button type="button" className="hz-qc-shell-out" onClick={() => void signOut()}>
+            خروج
+          </button>
+        </div>
+        <QualityView bare consultantOnly />
+      </div>
+    </FileCard>
+  );
+}
+
+// Which app a signed-in account gets: the consultant sees the quality section,
+// everybody else sees the takeoff with the quality section beside it.
+export function App() {
+  const { user } = useAuth();
+  const [access, setAccess] = useState<MyAccess | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    if (!user) {
+      setAccess(null);
+      setReady(true);
+      return;
+    }
+    setReady(false);
+    fetchMyAccess()
+      .then((value) => {
+        if (live) {
+          setAccess(value);
+          setReady(true);
+        }
+      })
+      .catch(() => {
+        if (live) {
+          setAccess(null);
+          setReady(true);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [user]);
+
+  if (!ready) {
+    return (
+      <FileCard lang="ar" dir="rtl">
+        <p className="hz-hint">بنجهّز حسابك...</p>
+      </FileCard>
+    );
+  }
+  if (access?.is_consultant) return <ConsultantShell email={user?.email || ''} />;
+  return <TakeoffShell />;
 }

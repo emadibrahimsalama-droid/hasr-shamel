@@ -43,6 +43,8 @@ function client() {
 export interface MyAccess {
   is_owner: boolean;
   is_manager?: boolean;
+  // an external consultant invited to some projects: the quality section only
+  is_consultant?: boolean;
   role?: 'owner' | 'manager' | 'member' | null;
   job: MemberJob | null;
   warehouse: boolean;
