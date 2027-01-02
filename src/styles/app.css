@@ -105,8 +105,9 @@ body {
   border-color: var(--hz-accent);
   background: var(--hz-accent);
   color: var(--hz-on-accent);
-  font-weight: 600;
-  box-shadow: none;
+  font-weight: 700;
+  /* the open tab has to read as pressed even on a bright phone screen */
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hz-accent) 22%, transparent);
 }
 .hz-tab-count {
   display: inline-flex;

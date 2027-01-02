@@ -938,11 +938,41 @@ export function TakeoffShell() {
     if (!left.length) return;
     updateSection({ brackets: left, activeId: left[left.length - 1].id }, true);
   }
+  /**
+   * Bring the section into view when a tab is tapped. On a phone the tab row sits
+   * below the fold, so switching a section used to change something the person
+   * could not see: it looked like the tab did nothing. This scrolls the page's
+   * own scrolling box (not the window) to just above the tab row, smoothly.
+   */
+  function revealSection() {
+    const target = document.querySelector(".hz-tabs");
+    if (!target) return;
+    let box: HTMLElement | null = target.parentElement;
+    while (box) {
+      const style = window.getComputedStyle(box);
+      if (/(auto|scroll)/.test(style.overflowY) && box.scrollHeight > box.clientHeight + 4) break;
+      box = box.parentElement;
+    }
+    const rect = target.getBoundingClientRect();
+    const gap = 12;
+    if (box) {
+      const top = rect.top - box.getBoundingClientRect().top + box.scrollTop - gap;
+      box.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      return;
+    }
+    window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - gap), behavior: "smooth" });
+  }
+
   function pickSection(id) {
-    if (id === active) return;
+    if (id === active) {
+      // already the open section: a tap still takes the person to it
+      revealSection();
+      return;
+    }
     setData({ ...norm, active: id });
     setNotice("");
     setConfirmClear(false);
+    window.requestAnimationFrame(revealSection);
   }
   function pickBracket(bracketId) {
     updateSection({ activeId: bracketId }, false);
