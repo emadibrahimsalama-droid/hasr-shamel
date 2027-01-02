@@ -39,11 +39,14 @@ export function gridPlanSvg(grid: GridResult, options: PlanOptions = {}): string
     const y = (grid.rows - 1 - cell.j) * cellPx;
     let fill = '#f7f2ea';
     if (!cell.inside) fill = '#efe9e1';
+    // inside the site but outside the finished-level surface: hatched grey, not
+    // a zero, because a cell nobody measured is not a cell with no work in it
+    else if (cell.covered === false) fill = '#e3d8c9';
     else if (cell.cut > 0) fill = `rgba(196, 90, 44, ${0.12 + 0.5 * (grid.maxCut ? cell.cut / grid.maxCut : 0)})`;
     else if (cell.fill > 0) fill = `rgba(52, 96, 150, ${0.12 + 0.5 * (grid.maxFill ? cell.fill / grid.maxFill : 0)})`;
     parts.push(`<rect x="${x}" y="${y}" width="${cellPx}" height="${cellPx}" fill="${fill}" stroke="#d9cfc2" stroke-width="0.6"/>`);
     if (showNumbers) {
-      const label = !cell.inside
+      const label = !cell.inside || cell.covered === false
         ? '—'
         : Math.abs(cell.cut) < 0.05 && Math.abs(cell.fill) < 0.05
           ? '0'

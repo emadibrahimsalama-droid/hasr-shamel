@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { gridCalc, fmt, parseNum } from '../lib/calc';
-import { parseSdr, parseDxfBoundary, parseBoundaryText, parseLandXml, boundaryArea } from '../lib/survey';
+import { parseSdr, parseDxfBoundary, parseBoundaryText, parseLandXml, boundaryArea, designSurfaceFromPoints } from '../lib/survey';
 
 const SIZES = ['1', '2', '5', '10', '20'];
 
@@ -260,22 +260,104 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
     patchRegion({ points: next });
   }
 
+  // The finished levels are a surface, not a number. The file can be the second
+  // SDR the surveyor exports (the design levels on the same shots) or a LandXML
+  // surface out of Civil 3D; both end up as points and triangles, and the grid
+  // reads a level per cell off it.
+  async function readDesignSurfaceFile(file: File): Promise<{ surface?: any; note?: string; error?: string }> {
+    const text = await readText(file);
+    if (!text.trim()) return { error: 'الملف فاضي (0 بايت). جرّب تختاره تاني.' };
+    if (/<landxml/i.test(text)) {
+      const parsed = parseLandXml(text, g.points && g.points.length ? g.points : undefined);
+      if (!parsed || !parsed.faces.length) return { error: 'ملف LandXML مافيهوش سطح مثلثات. من Civil 3D: اختار سطح التصميم، وبعدين Output ← Export LandXML.' };
+      return { surface: { name: parsed.name || 'سطح التشطيب', points: parsed.points, faces: parsed.faces }, note: 'LandXML' };
+    }
+    const parsed = parseSdr(text);
+    if (!parsed.points.length) {
+      return {
+        error:
+          'مافيش نقاط SDR صالحة في ملف منسوب التشطيب. المطلوب نفس شكل ملف الرفع: سطور بتبدأ بـ 08TP وفيها رقم النقطة والإحداثي والمنسوب. ' +
+          'لو الملف ده من Civil 3D، صدّره LandXML واستورده من هنا.',
+      };
+    }
+    const built = designSurfaceFromPoints(file.name || 'سطح التشطيب', parsed.points);
+    if (!built.surface) return { error: built.error };
+    const notes = [
+      built.duplicates ? `${fmt(built.duplicates, 0)} نقطة مكررة على نفس الإحداثي اتحسبت مرة واحدة` : '',
+      built.maxZ - built.minZ < 1e-9 ? `كل المناسيب في الملف ${fmt(built.minZ, 3)} م — يعني منسوب واحد، ونفس نتيجة الخانة اليدوية` : '',
+    ].filter(Boolean);
+    return { surface: built.surface, note: notes.join(' · ') };
+  }
+
+  // What the imported surface covers against the ground survey: said out loud,
+  // because a design file that stops short of the site leaves real work outside
+  // the number, and the person has to know that instead of seeing a total.
+  function surfaceCoverage(surface: any): string {
+    const points = (surface && Array.isArray(surface.points) ? surface.points : []) as Array<{ e: number; n: number; z: number }>;
+    if (!points.length) return '';
+    let minE = Infinity; let maxE = -Infinity; let minN = Infinity; let maxN = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
+    for (const point of points) {
+      if (point.e < minE) minE = point.e;
+      if (point.e > maxE) maxE = point.e;
+      if (point.n < minN) minN = point.n;
+      if (point.n > maxN) maxN = point.n;
+      if (point.z < minZ) minZ = point.z;
+      if (point.z > maxZ) maxZ = point.z;
+    }
+    const parts = [`المناسيب من ${fmt(minZ, 3)} لـ ${fmt(maxZ, 3)} م`];
+    const bounds = g.bounds;
+    if (bounds) {
+      const shortE = minE > bounds.minE + 0.01 || maxE < bounds.maxE - 0.01;
+      const shortN = minN > bounds.minN + 0.01 || maxN < bounds.maxN - 0.01;
+      if (shortE || shortN) {
+        parts.push(
+          `الملف بيغطي من ${fmt(minE, 0)} لـ ${fmt(maxE, 0)} شرق ومن ${fmt(minN, 0)} لـ ${fmt(maxN, 0)} شمال، والرفع من ${fmt(bounds.minE, 0)} لـ ${fmt(bounds.maxE, 0)} شرق ومن ${fmt(bounds.minN, 0)} لـ ${fmt(bounds.maxN, 0)} شمال — الجزء اللي بره السطح مش هيتحسب وهيبان رمادي على الرسم`,
+        );
+      } else {
+        parts.push('السطح بيغطي امتداد الرفع كله');
+      }
+    }
+    return parts.join(' · ');
+  }
+
+  async function importDesignLevels(file: File | null) {
+    if (!file) return;
+    setMessage('بقرا ملف منسوب التشطيب…');
+    try {
+      const read = await readDesignSurfaceFile(file);
+      if (!read.surface) {
+        setMessage(`ملف منسوب التشطيب: ${read.error}`);
+        return;
+      }
+      onChange({ designSurface: read.surface });
+      const count = (read.surface.points || []).length;
+      const faces = (read.surface.faces || []).length;
+      setMessage(
+        `سطح التشطيب «${read.surface.name}»: ${fmt(count, 0)} نقطة · ${fmt(faces, 0)} مثلث · ${surfaceCoverage(read.surface)}.` +
+          (read.note ? ` (${read.note})` : '') +
+          ' الحساب بقى بين سطح الأرض وسطح التشطيب، والمنسوب المكتوب تحت مش مستخدم.',
+      );
+    } catch (error) {
+      console.error('[SDR] design levels read failed', error);
+      setMessage('مش قادر أقرا ملف منسوب التشطيب ده من المتصفح. جرّب تنزّله على الجهاز تاني، أو صدّره SDR33 نصي.');
+    }
+  }
+
   async function importDesignSurface(file: File | null) {
     if (!file) return;
     try {
-      const text = await readText(file);
-      const surface = parseLandXml(text, g.points && g.points.length ? g.points : undefined);
-      if (!surface || !surface.faces.length) {
-        setMessage('الملف ده مش LandXML فيه سطح TIN. من Civil 3D: اختار سطح التصميم، وبعدين Output ← Export LandXML.');
+      const read = await readDesignSurfaceFile(file);
+      if (!read.surface) {
+        setMessage(`سطح تصميم المنطقة: ${read.error}`);
         return;
       }
-      patchRegion({
-        designSurface: { name: surface.name, points: surface.points, faces: surface.faces },
-      });
-      setMessage(`سطح التصميم «${surface.name}»: ${fmt(surface.points.length, 0)} نقطة و${fmt(surface.faces.length, 0)} مثلث. الحساب بقى بين السطحين.`);
+      patchRegion({ designSurface: read.surface });
+      setMessage(
+        `سطح تصميم المنطقة «${read.surface.name}»: ${fmt((read.surface.points || []).length, 0)} نقطة و${fmt((read.surface.faces || []).length, 0)} مثلث. الحساب بقى بين السطحين.`,
+      );
     } catch (error) {
       console.error('[SDR] design surface read failed', error);
-      setMessage('مش قادر أقرا ملف سطح التصميم. جرّب تصدّره من Civil 3D تاني.');
+      setMessage('مش قادر أقرا ملف سطح التصميم. جرّب تصدّره SDR أو LandXML تاني.');
     }
   }
 
@@ -382,6 +464,47 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
             </p>
           )}
 
+          {/* The finished surface: a second survey file carrying the design
+              levels. A street with a fall is not one number, so the design is a
+              surface and every cell reads its own level off it. */}
+          <div className="hz-design-surface">
+            <div className="hz-survey-import">
+              <label className="hz-file-btn">
+                استورد منسوب التشطيب (SDR)
+                <input
+                  type="file"
+                  onChange={(event) => {
+                    const picked = event.target.files && event.target.files[0] ? event.target.files[0] : null;
+                    void importDesignLevels(picked);
+                    window.setTimeout(() => { event.target.value = ''; }, 0);
+                  }}
+                />
+              </label>
+              {value.designSurface && (
+                <button
+                  type="button"
+                  className="hz-account-out"
+                  onClick={() => { onChange({ designSurface: null }); setMessage('سطح التشطيب اتشال — الحساب رجع للمنسوب اليدوي.'); }}
+                >
+                  امسح سطح التشطيب
+                </button>
+              )}
+            </div>
+            {value.designSurface ? (
+              <p className="hz-hint" dir="auto">
+                سطح التشطيب «{value.designSurface.name}»: {fmt((value.designSurface.points || []).length, 0)} نقطة · {fmt((value.designSurface.faces || []).length, 0)} مثلث ·{' '}
+                المناسيب من <b dir="ltr">{fmt(g.designMin, 3)}</b> لـ <b dir="ltr">{fmt(g.designMax, 3)}</b> م
+                {g.designUncovered > 0
+                  ? ` · ${fmt(g.designUncovered, 0)} م² جوّه الموقع برّه سطح التشطيب ومش داخلة في الحساب`
+                  : ' · السطح بيغطي الموقع كله'}
+              </p>
+            ) : (
+              <p className="hz-hint">
+                لو معاك ملف رفع تاني فيه مناسيب التشطيب (الشارع بميوله)، استورده هنا والحساب يبقى بين السطحين خانة خانة. من غير الملف، المنسوب اللي بتكتبه تحت هو اللي بيحسب.
+              </p>
+            )}
+          </div>
+
           {/* The level the site is dug to. A survey on its own measures nothing:
               with no level the section shows zeros, so the field sits right
               under the file it belongs to instead of hiding behind «أضف منطقة»
@@ -410,6 +533,9 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                 </span>
               </label>
             </div>
+          )}
+          {value.designSurface && outlinedRegions === 0 && (
+            <p className="hz-hint">سطح التشطيب شغال دلوقتي، والمنسوب المكتوب فوق مش مستخدم. لو مسحت السطح يرجع المنسوب اليدوي.</p>
           )}
 
           <div className="hz-fields hz-survey-controls">
@@ -589,7 +715,7 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
 
           {designMissing ? (
             <p className="hz-survey-warn" role="status">
-              منسوب التصميم غير محدد: مفيش حفر ولا ردم يتحسبوا. اكتب منسوب المنطقة، أو منسوب القسم لو الموقع كله على منسوب واحد.
+              منسوب التصميم غير محدد: مفيش حفر ولا ردم يتحسبوا. اكتب منسوب المنطقة، أو استورد ملف منسوب التشطيب فوق لو الشارع فيه ميول، أو اكتب منسوب القسم لو الموقع كله على منسوب واحد.
             </p>
           ) : (
             <div className="hz-grid-out hz-survey-out">
@@ -611,7 +737,7 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
 
           {g.bounded ? (
             <p className="hz-hint">
-              الحساب بطريقة TIN: سطح مثلثات من النقاط مقصوص على حدود الموقع، والحجم بينه وبين منسوب التصميم — نفس طريقة Civil 3D.
+              الحساب بطريقة TIN: سطح مثلثات من النقاط مقصوص على حدود الموقع، والحجم بينه وبين منسوب التصميم — أو بينه وبين سطح التشطيب لو استوردت ملفه — نفس طريقة Civil 3D.
             </p>
           ) : (
             <p className="hz-survey-warn" role="status">
@@ -707,20 +833,24 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                   const y = (grid.rows - 1 - cell.j) * plan.cellPx;
                   const fillColor = !cell.inside
                     ? '#efe9e1'
-                    : cell.cut > 0
-                      ? `rgba(196, 90, 44, ${0.12 + 0.5 * (grid.maxCut ? cell.cut / grid.maxCut : 0)})`
-                      : cell.fill > 0
-                        ? `rgba(52, 96, 150, ${0.12 + 0.5 * (grid.maxFill ? cell.fill / grid.maxFill : 0)})`
-                        : '#f7f2ea';
+                    // inside the site but outside the finished surface: grey, not
+                    // a zero, because nobody measured that cell
+                    : cell.covered === false
+                      ? '#e3d8c9'
+                      : cell.cut > 0
+                        ? `rgba(196, 90, 44, ${0.12 + 0.5 * (grid.maxCut ? cell.cut / grid.maxCut : 0)})`
+                        : cell.fill > 0
+                          ? `rgba(52, 96, 150, ${0.12 + 0.5 * (grid.maxFill ? cell.fill / grid.maxFill : 0)})`
+                          : '#f7f2ea';
                   // no minus signs in the plan: the colour says which one it is
-                  const value = cell.inside ? (cell.cut > 0 ? cell.cut : cell.fill) : null;
+                  const value = cell.inside && cell.covered !== false ? (cell.cut > 0 ? cell.cut : cell.fill) : null;
                   const isCut = cell.cut > 0;
                   const showNumber = plan.cellPx >= 24;
                   return (
                     <g key={`${cell.i}-${cell.j}`}>
                       <rect x={x} y={y} width={plan.cellPx} height={plan.cellPx} fill={fillColor} stroke="#d9cfc2" strokeWidth={0.5} />
                       {showNumber && value !== null && (
-                        <text x={x + plan.cellPx / 2} y={y + plan.cellPx / 2 + 3} textAnchor="middle" fontSize={plan.cellPx * 0.32} fill="#4a3a2c">
+                        <text x={x + plan.cellPx / 2} y={y + plan.cellPx / 2 + 3} textAnchor="middle" direction="ltr" unicodeBidi="bidi-override" fontSize={plan.cellPx * 0.32} fill="#4a3a2c">
                           {Math.abs(value) < 0.05 ? '0' : `${isCut ? '+' : ''}${fmt(value, 1)}`}
                         </text>
                       )}
@@ -766,7 +896,8 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                 )}
               </svg>
               <p className="hz-hint">
-                البرتقالي حفر والأزرق ردم، والرقم كمية الخانة بالمتر المكعب. الخانات الرمادية برّه حدود الرفع.
+                البرتقالي حفر والأزرق ردم، والرقم كمية الخانة بالمتر المكعب. الخانات الرمادية الفاتحة برّه حدود الرفع،
+                والرمادي الغامق جوّه الموقع بس برّه سطح التشطيب ومش داخل في الحساب.
                 كل خانة {fmt(g.size, 0)} × {fmt(g.size, 0)} م = {fmt(g.size * g.size, 0)} م².
               </p>
             </div>
@@ -781,16 +912,18 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                     <th>E</th>
                     <th>N</th>
                     <th>ground</th>
+                    <th>design</th>
                     <th>cut m³</th>
                     <th>fill m³</th>
                   </tr>
                 </thead>
                 <tbody>
                   {grid.cells.map((cell) => (
-                    <tr key={`${cell.i}-${cell.j}`} className={cell.inside ? undefined : 'is-out'}>
+                    <tr key={`${cell.i}-${cell.j}`} className={cell.inside ? (cell.covered === false ? 'is-uncovered' : undefined) : 'is-out'}>
                       <td>{fmt(cell.e, 2)}</td>
                       <td>{fmt(cell.n, 2)}</td>
                       <td>{cell.ground === null ? '—' : fmt(cell.ground, 3)}</td>
+                      <td>{cell.design === null || cell.design === undefined ? '—' : fmt(cell.design, 3)}</td>
                       <td>{cell.cut > 0 ? fmt(cell.cut, 2) : ''}</td>
                       <td>{cell.fill > 0 ? fmt(cell.fill, 2) : ''}</td>
                     </tr>

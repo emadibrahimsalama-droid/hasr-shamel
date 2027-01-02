@@ -57,6 +57,7 @@ import {
   settingsOf,
   sizeLabel,
 } from './calc';
+import { designSurfaceOf } from './survey';
 
 let seq = 0;
 function newId(prefix: string) {
@@ -138,6 +139,9 @@ export function normalize(raw: any): any {
             .map((face) => face.map((value) => Number(value)))
         : [],
       surfaceName: saved.surfaceName === void 0 || saved.surfaceName === null ? "" : String(saved.surfaceName),
+      // the finished-level survey imported beside the ground survey: a surface,
+      // not a number, kept whole so a reloaded project measures the same thing
+      designSurface: designSurfaceOf(saved.designSurface),
       // the figures from his own Civil 3D report, kept beside ours for comparison
       refArea: saved.refArea === void 0 || saved.refArea === null ? "" : String(saved.refArea),
       refCut: saved.refCut === void 0 || saved.refCut === null ? "" : String(saved.refCut),
@@ -425,12 +429,23 @@ export function reportModelFrom(norm, projectName, dateLabel, stamp?: { author?:
         // the header carries the level the numbers were measured against, named
         // per region when the site has more than one, and says so plainly when
         // there is no level at all
-        const designText = g.designMissing || !Number.isFinite(Number(g.design))
-          ? (levels.length > 1
-              ? `\u0645\u0646\u0627\u0633\u064A\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${levels.map((value) => `${fmt(value, 3)} \u0645`).join(" \xB7 ")}`
-              : `\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 \u063A\u064A\u0631 \u0645\u062D\u062F\u062F`)
-          : `\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(Number(g.design), 3)} \u0645`;
+        // a design surface is named, with its own level range and how much of
+        // the site it reaches: a reader must never see a single level printed
+        // for a site that was measured against a sloped surface
+        const uncovered = Number(g.designUncovered) || 0;
+        const designText = g.designSurfaceName
+          ? `منسوب التشطيب: سطح «${g.designSurfaceName}» · ${fmt(g.designSurfacePoints, 0)} نقطة · من ${fmt(g.designMin, 3)} لـ ${fmt(g.designMax, 3)} م` +
+            (uncovered > 0
+              ? ` · ${fmt(uncovered, 0)} م² برّه سطح التشطيب ومش داخلة في الحساب`
+              : ` · السطح بيغطي الموقع كله`)
+          : g.designMissing || !Number.isFinite(Number(g.design))
+            ? (levels.length > 1
+                ? `\u0645\u0646\u0627\u0633\u064A\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${levels.map((value) => `${fmt(value, 3)} \u0645`).join(" \xB7 ")}`
+                : `\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 \u063A\u064A\u0631 \u0645\u062D\u062F\u062F`)
+            : `\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(Number(g.design), 3)} \u0645`;
         planMeta = { size: g.size, design: g.design, designText, designMissing: Boolean(g.designMissing), cells: g.cells, outside: g.cellsOutside, cut: g.cut, fill: g.fill, net: g.net, area: g.area, bounded: g.bounded, boundaryPoints: (g.boundary || []).length, boundaryArea: g.boundaryArea, gridCut: g.gridCut, gridFill: g.gridFill,
+          designSurface: g.designSurfaceName || "", designSurfacePoints: g.designSurfacePoints || 0, designSurfaceFaces: g.designSurfaceFaces || 0,
+          designMin: g.designMin, designMax: g.designMax, designUncovered: uncovered, cellsUncovered: g.grid ? g.grid.cellsUncovered : 0,
           check: (g.regions || []).filter((region) => region.checkDiff > 0)
             .map((region) => `${region.name}: ${fmt(region.cut, 2)} \u0628\u062F\u0644 ${fmt(region.checkCut, 2)} (${region.checkDiff.toFixed(2)}%)`)
             .join(" \xB7 ") };
@@ -496,9 +511,14 @@ export function reportModelFrom(norm, projectName, dateLabel, stamp?: { author?:
             }
           });
         } else {
+        // the header names the design the numbers were measured against: a
+        // finished-level surface, or the one level that was typed
+        const designClause = g.designSurfaceName
+          ? `منسوب التشطيب: سطح «${g.designSurfaceName}» (${fmt(g.designSurfacePoints, 0)} نقطة)`
+          : `منسوب التصميم ${fmt(g.design, 3)} م`;
         const where = g.bounded
-          ? `TIN \u0645\u0646 ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \xB7 \u0645\u0642\u0635\u0648\u0635 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639 (${fmt((g.boundary || []).length, 0)} \u0646\u0642\u0637\u0629\u060C ${fmt(g.boundaryArea, 0)} \u0645\xB2) \xB7 \u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(g.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 0)} \u0645\xB2`
-          : `TIN \u0645\u0646 ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \u0639\u0644\u0649 \u0627\u0645\u062A\u062F\u0627\u062F \u0627\u0644\u0631\u0641\u0639 \u0648\u0645\u0634 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639 \xB7 \u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(g.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 0)} \u0645\xB2`;
+          ? `TIN \u0645\u0646 ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \xB7 \u0645\u0642\u0635\u0648\u0635 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639 (${fmt((g.boundary || []).length, 0)} \u0646\u0642\u0637\u0629\u060C ${fmt(g.boundaryArea, 0)} \u0645\xB2) \xB7 ${designClause} \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 0)} \u0645\xB2`
+          : `TIN \u0645\u0646 ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \u0639\u0644\u0649 \u0627\u0645\u062A\u062F\u0627\u062F \u0627\u0644\u0631\u0641\u0639 \u0648\u0645\u0634 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639 \xB7 ${designClause} \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 0)} \u0645\xB2`;
         // the reference figures he types from Civil 3D, beside ours
         const diff = (ours, theirs) => {
           const a = Number(ours);

@@ -548,6 +548,40 @@ export function gridSheetRows(plan, meta) {
     }
     rows.push(line);
   }
+  // the sum of the cells printed right above, so the sheet proves its own total
+  // instead of asking the reader to trust a number written at the top
+  let cellCut = 0;
+  let cellFill = 0;
+  let cellCount = 0;
+  for (const cell of plan.cells) {
+    if (!cell.inside || cell.covered === false) continue;
+    cellCut += cell.cut;
+    cellFill += cell.fill;
+    cellCount += 1;
+  }
+  rows.push([]);
+  rows.push([null, null, { v: `مجموع الخانات في الورقة (${round2(cellCount)} خانة): حفر ${round2(cellCut)} م³ · ردم ${round2(cellFill)} م³`, s: 1 }]);
+  // the finished levels behind those cells: one more band block, so a sloped
+  // street can be read off the sheet cell by cell and not just as a total
+  if (meta.designSurface) {
+    rows.push([]);
+    rows.push([null, null, { v: `مناسيب التشطيب (م) — من ملف «${meta.designSurface}» · ${round2(meta.designSurfacePoints)} نقطة · من ${num(meta.designMin, 3)} لـ ${num(meta.designMax, 3)} م`, s: 2 }]);
+    const designHeader: { v?: string | number; s: number }[] = [{ v: "N \\ E", s: 9 }];
+    for (let i = 0; i < plan.cols; i += 1) designHeader.push({ v: round2(plan.originE + (i + 0.5) * plan.size), s: 9 });
+    rows.push(designHeader);
+    for (let j = plan.rows - 1; j >= 0; j -= 1) {
+      const line: { v?: string | number; s: number }[] = [{ v: round2(plan.originN + (j + 0.5) * plan.size), s: 9 }];
+      for (let i = 0; i < plan.cols; i += 1) {
+        const cell = plan.cells.find((item) => item.i === i && item.j === j);
+        if (!cell || !cell.inside || cell.covered === false || cell.design === null || cell.design === undefined) line.push({ s: 8 });
+        else line.push({ v: round2(cell.design * 1000) / 1000, s: 6 });
+      }
+      rows.push(line);
+    }
+    if (meta.designUncovered > 0) {
+      rows.push([null, null, { v: `الخانات الرمادية: ${round2(meta.designUncovered)} م² جوّه الموقع بس برّه سطح التشطيب — مش داخلة في الحفر ولا الردم`, s: 1 }]);
+    }
+  }
   rows.push([]);
   rows.push([null, null, { v: "\u0627\u0644\u0628\u0631\u062A\u0642\u0627\u0644\u064A \u062D\u0641\u0631 \xB7 \u0627\u0644\u0623\u0632\u0631\u0642 \u0631\u062F\u0645 (\u0628\u0627\u0644\u0633\u0627\u0644\u0628) \xB7 \u0627\u0644\u0631\u0645\u0627\u062F\u064A \u0628\u0631\u0651\u0647 \u062D\u062F\u0648\u062F \u0627\u0644\u0631\u0641\u0639", s: 1 }]);
   return rows;

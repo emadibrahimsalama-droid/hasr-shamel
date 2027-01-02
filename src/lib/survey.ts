@@ -262,7 +262,7 @@ function solve3(m: number[][], rhs: number[]): [number, number, number] | null {
 // surface: a cell counts only when its centre falls inside one of them, which is
 // what keeps an L-shaped or notched site honest, and the level inside a triangle
 // is the plane through its three shots.
-interface Tri {
+export interface Tri {
   a: number;
   b: number;
   c: number;
@@ -358,15 +358,29 @@ export interface GridCell {
   e: number; // centre easting
   n: number; // centre northing
   ground: number | null;
+  // the finished level the cell is measured against: the typed level, or the
+  // design surface's own level at this cell's centre
+  design: number | null;
   cut: number;
   fill: number;
   inside: boolean;
+  // false when the cell sits inside the site but no design surface covers it:
+  // the cell is then left out of the totals instead of being given a made-up
+  // level from the nearest triangle
+  covered: boolean;
 }
 
 export interface GridResult {
   size: number;
   boundary?: BoundaryPoint[] | BoundaryPoint[][] | null;
   design: number;
+  // the design surface this grid was measured against, when it was one
+  designSurface?: string;
+  designMin: number;
+  designMax: number;
+  // square metres inside the site that no design surface covers
+  designUncovered: number;
+  cellsUncovered: number;
   cols: number;
   rows: number;
   originE: number;
@@ -389,6 +403,7 @@ export function computeGrid(
   size: number,
   design: number,
   boundary?: BoundaryPoint[] | BoundaryPoint[][] | null,
+  designSurface?: DesignSurfaceInput | null,
 ): GridResult | null {
   const bounds = surveyBounds(points);
   if (!bounds) return null;
@@ -400,6 +415,30 @@ export function computeGrid(
   const cols = Math.ceil((bounds.maxE - originE) / step);
   const rows = Math.ceil((bounds.maxN - originN) / step);
   const triangles = delaunay(points);
+  // a second survey as the finished surface: every cell reads its own design
+  // level off that surface, so a street with a fall is measured point by point
+  // instead of against one number
+  const designPoints = designSurface && Array.isArray(designSurface.points) ? designSurface.points : null;
+  const designTris: Tri[] = designSurface && Array.isArray(designSurface.faces)
+    ? designSurface.faces
+        .filter((face) => Array.isArray(face) && face.length === 3 && face.every((id) => Number.isInteger(id) && id >= 0 && id < designSurface.points.length))
+        .map((face) => ({ a: face[0], b: face[1], c: face[2] }))
+    : [];
+  const surface = designPoints && designTris.length ? { points: designPoints, tris: designTris } : null;
+  const flat = Number.isFinite(design) ? design : null;
+  // the range printed for the finished levels is the file's own range, not the
+  // range the cell centres happened to sample: a reader compares it with the
+  // file he imported
+  let surfaceMin = flat !== null ? flat : 0;
+  let surfaceMax = flat !== null ? flat : 0;
+  if (surface) {
+    surfaceMin = Infinity;
+    surfaceMax = -Infinity;
+    for (const point of surface.points) {
+      if (point.z < surfaceMin) surfaceMin = point.z;
+      if (point.z > surfaceMax) surfaceMax = point.z;
+    }
+  }
   const polygons: BoundaryPoint[][] = !boundary
     ? []
     : Array.isArray((boundary as any)[0])
@@ -410,8 +449,12 @@ export function computeGrid(
   let fillTotal = 0;
   let cellsInside = 0;
   let cellsOutside = 0;
+  let cellsUncovered = 0;
+  let designUncovered = 0;
   let minGround = Infinity;
   let maxGround = -Infinity;
+  let minDesign = Infinity;
+  let maxDesign = -Infinity;
   let maxCut = 0;
   let maxFill = 0;
   const area = step * step;
@@ -425,10 +468,12 @@ export function computeGrid(
       const inSurface = hit !== null || (triangles.length === 0 && insideHull(convexHull(points), e, n));
       const inside = inSurface && (polygons.length ? polygons.some((poly) => pointInPolygon(poly, e, n)) : true);
       const ground = hit ? hit.z : inside ? interpolate(points, e, n) : null;
+      const designHere = surface ? surfaceAt(surface.points, surface.tris, e, n) : flat;
+      const covered = designHere !== null && Number.isFinite(designHere as number);
       let cut = 0;
       let fill = 0;
-      if (inside && ground !== null) {
-        const depth = ground - design;
+      if (inside && ground !== null && covered) {
+        const depth = ground - (designHere as number);
         if (depth > 0) cut = depth * area;
         else fill = -depth * area;
         cutTotal += cut;
@@ -436,18 +481,30 @@ export function computeGrid(
         cellsInside += 1;
         if (ground < minGround) minGround = ground;
         if (ground > maxGround) maxGround = ground;
+        if ((designHere as number) < minDesign) minDesign = designHere as number;
+        if ((designHere as number) > maxDesign) maxDesign = designHere as number;
         if (cut > maxCut) maxCut = cut;
         if (fill > maxFill) maxFill = fill;
+      } else if (inside && ground !== null && !covered) {
+        // inside the site but outside the design surface: said out loud and left
+        // out of the volume, never filled in from the nearest triangle
+        cellsUncovered += 1;
+        designUncovered += area;
       } else {
         cellsOutside += 1;
       }
-      cells.push({ i, j, e, n, ground, cut, fill, inside });
+      cells.push({ i, j, e, n, ground, design: covered ? (designHere as number) : null, cut, fill, inside, covered });
     }
   }
   return {
     size: step,
     boundary: polygons.length ? polygons : null,
     design,
+    designSurface: surface ? (designSurface!.name || 'سطح التشطيب') : undefined,
+    designMin: Number.isFinite(surfaceMin) ? surfaceMin : 0,
+    designMax: Number.isFinite(surfaceMax) ? surfaceMax : 0,
+    designUncovered,
+    cellsUncovered,
     cols,
     rows,
     originE,
@@ -464,6 +521,124 @@ export function computeGrid(
     maxCut,
     maxFill,
   };
+}
+
+// The level of a surface at a point, strictly: null outside the surface's own
+// triangles. `surfaceLevel` falls back to the nearest shot, which is right for
+// drawing a ground surface and wrong for a design: a cell the finished surface
+// does not reach must stay unmeasured instead of borrowing a neighbour's level.
+export function surfaceAt(points: SurveyPoint[], triangles: Tri[], e: number, n: number): number | null {
+  for (const tri of triangles) {
+    const a = points[tri.a];
+    const b = points[tri.b];
+    const c = points[tri.c];
+    if (!a || !b || !c) continue;
+    const det = (b.n - c.n) * (a.e - c.e) + (c.e - b.e) * (a.n - c.n);
+    if (Math.abs(det) < 1e-12) continue;
+    const l1 = ((b.n - c.n) * (e - c.e) + (c.e - b.e) * (n - c.n)) / det;
+    const l2 = ((c.n - a.n) * (e - c.e) + (a.e - c.e) * (n - c.n)) / det;
+    const l3 = 1 - l1 - l2;
+    if (l1 >= -1e-9 && l2 >= -1e-9 && l3 >= -1e-9) return l1 * a.z + l2 * b.z + l3 * c.z;
+  }
+  return null;
+}
+
+// A design surface as it is stored on the record: a name, its points and its
+// triangles. Anything that does not hold together is refused as a whole rather
+// than half-read, so a stored surface always measures the same thing.
+export function designSurfaceOf(raw: any): DesignSurfaceInput | null {
+  if (!raw || !Array.isArray(raw.points) || !Array.isArray(raw.faces)) return null;
+  const points: SurveyPoint[] = [];
+  for (const point of raw.points) {
+    if (!point || !Number.isFinite(Number(point.e)) || !Number.isFinite(Number(point.n)) || !Number.isFinite(Number(point.z))) return null;
+    points.push({ id: String(point.id ?? points.length + 1), e: Number(point.e), n: Number(point.n), z: Number(point.z) });
+  }
+  if (points.length < 3) return null;
+  const faces: number[][] = [];
+  for (const face of raw.faces) {
+    if (!Array.isArray(face) || face.length !== 3) continue;
+    const ids = face.map((id) => Number(id));
+    if (!ids.every((id) => Number.isInteger(id) && id >= 0 && id < points.length)) continue;
+    faces.push(ids);
+  }
+  if (!faces.length) return null;
+  return { name: String(raw.name || 'سطح التشطيب'), points, faces };
+}
+
+export interface DesignSurfaceBuild {
+  surface: DesignSurfaceInput | null;
+  points: number;
+  triangles: number;
+  duplicates: number;
+  minE: number;
+  maxE: number;
+  minN: number;
+  maxN: number;
+  minZ: number;
+  maxZ: number;
+  error: string;
+}
+
+// A second survey file as the finished surface: the points are the design
+// levels, the triangles come from the same Delaunay the ground surface uses.
+// A point measured twice at the same coordinates is kept once (the later shot
+// wins), because two levels at one place make a degenerate triangle.
+export function designSurfaceFromPoints(name: string, raw: SurveyPoint[]): DesignSurfaceBuild {
+  const points: SurveyPoint[] = [];
+  const seen = new Map<string, number>();
+  let duplicates = 0;
+  for (const point of raw || []) {
+    if (!point || !Number.isFinite(point.e) || !Number.isFinite(point.n) || !Number.isFinite(point.z)) continue;
+    const key = `${Math.round(point.e * 1000)}:${Math.round(point.n * 1000)}`;
+    const at = seen.get(key);
+    if (at !== undefined) {
+      points[at] = { id: String(point.id ?? points.length + 1), e: point.e, n: point.n, z: point.z };
+      duplicates += 1;
+      continue;
+    }
+    seen.set(key, points.length);
+    points.push({ id: String(point.id ?? points.length + 1), e: point.e, n: point.n, z: point.z });
+  }
+  const build: DesignSurfaceBuild = {
+    surface: null,
+    points: points.length,
+    triangles: 0,
+    duplicates,
+    minE: 0,
+    maxE: 0,
+    minN: 0,
+    maxN: 0,
+    minZ: 0,
+    maxZ: 0,
+    error: '',
+  };
+  if (!points.length) {
+    build.error = 'الملف مافيهوش نقاط صالحة.';
+    return build;
+  }
+  build.minE = build.maxE = points[0].e;
+  build.minN = build.maxN = points[0].n;
+  build.minZ = build.maxZ = points[0].z;
+  for (const point of points) {
+    if (point.e < build.minE) build.minE = point.e;
+    if (point.e > build.maxE) build.maxE = point.e;
+    if (point.n < build.minN) build.minN = point.n;
+    if (point.n > build.maxN) build.maxN = point.n;
+    if (point.z < build.minZ) build.minZ = point.z;
+    if (point.z > build.maxZ) build.maxZ = point.z;
+  }
+  if (points.length < 3) {
+    build.error = `الملف فيه ${points.length} نقطة بس بعد إزالة التكرار، والسطح محتاج ٣ نقاط على الأقل.`;
+    return build;
+  }
+  const triangles = delaunay(points);
+  if (!triangles.length) {
+    build.error = 'النقاط كلها على خط واحد، فمفيش سطح يتكوّن منها. اتأكد إن الملف فيه نقاط في العرض والطول.';
+    return build;
+  }
+  build.triangles = triangles.length;
+  build.surface = { name: name || 'سطح التشطيب', points, faces: triangles.map((tri) => [tri.a, tri.b, tri.c]) };
+  return build;
 }
 
 // ---------------------------------------------------------------------------
@@ -511,20 +686,31 @@ function clipToTriangle(poly: BoundaryPoint[], a: SurveyPoint, b: SurveyPoint, c
 
 // area and centroid of a polygon by the shoelace rule
 export function polygonMoments(poly: BoundaryPoint[]): { area: number; e: number; n: number } {
+  // Measured from the polygon's own first corner, not from the coordinate
+  // origin. Site coordinates run to 683000 and a cell piece covers a square
+  // metre, so the shoelace terms are ~1e16 while their sum is ~1: at that ratio
+  // the centroid lost metres to rounding and every volume taken at it was off.
+  if (!poly || poly.length < 3) return { area: 0, e: 0, n: 0 };
+  const originE = poly[0].e;
+  const originN = poly[0].n;
   let a2 = 0;
   let cx = 0;
   let cy = 0;
   for (let i = 0; i < poly.length; i += 1) {
     const p = poly[i];
     const q = poly[(i + 1) % poly.length];
-    const cross = p.e * q.n - q.e * p.n;
+    const px = p.e - originE;
+    const py = p.n - originN;
+    const qx = q.e - originE;
+    const qy = q.n - originN;
+    const cross = px * qy - qx * py;
     a2 += cross;
-    cx += (p.e + q.e) * cross;
-    cy += (p.n + q.n) * cross;
+    cx += (px + qx) * cross;
+    cy += (py + qy) * cross;
   }
   const area = Math.abs(a2) / 2;
   if (area < 1e-12) return { area: 0, e: 0, n: 0 };
-  return { area, e: cx / (3 * a2), n: cy / (3 * a2) };
+  return { area, e: originE + cx / (3 * a2), n: originN + cy / (3 * a2) };
 }
 
 // ray casting: is a point inside the plot boundary
@@ -958,10 +1144,14 @@ export function regionVolumes(
         .filter((face) => face && face.length === 3 && face.every((id) => id >= 0 && id < design.points.length))
         .map((face) => ({ a: face[0], b: face[1], c: face[2] }));
       const between = volumeBetweenSurfaces(surfacePoints, surfaceTris, design.points, designTris, null, clip);
+      // the same figure again on a 1 m grid of samples: on a sloped surface the
+      // two methods must land together, and a gap is the reason to look
+      const check = between && clip && clip.length >= 3 ? sampleBetween(surfacePoints, surfaceTris, design.points, designTris, clip, 0.5) : null;
+      const surfaceDiff = check && between && between.cut > 0 ? (Math.abs(check.cut - between.cut) / between.cut) * 100 : 0;
       return {
-        checkCut: 0,
-        checkFill: 0,
-        checkDiff: 0,
+        checkCut: check ? check.cut : 0,
+        checkFill: check ? check.fill : 0,
+        checkDiff: surfaceDiff,
         id: region.id,
         name: region.name,
         design: NaN,
@@ -1301,6 +1491,44 @@ function clipToPolygon(poly: BoundaryPoint[], a: SurveyPoint, b: SurveyPoint, c:
   return out;
 }
 
+// clip a polygon at the line where the two surfaces meet: keep the part at or
+// above the design (keepAbove) or at or below it. The difference is linear over
+// the polygon, so the split is exact.
+function clipByDepthOf(poly: BoundaryPoint[], depthAt: (point: BoundaryPoint) => number | null, keepAbove: boolean): BoundaryPoint[] {
+  if (poly.length < 3) return [];
+  const values: number[] = [];
+  for (const point of poly) {
+    const value = depthAt(point);
+    if (value === null || !Number.isFinite(value)) return poly;
+    values.push(value);
+  }
+  // a piece that only touches the crossing line belongs to one side, not to
+  // both: counting it twice is how a split quietly inflates a volume
+  const positive = values.some((value) => value > 0);
+  const negative = values.some((value) => value < 0);
+  if (keepAbove) {
+    if (!positive) return [];
+    if (!negative) return poly;
+  } else {
+    if (!negative) return [];
+    if (!positive) return poly;
+  }
+  const inside = (value: number) => (keepAbove ? value >= 0 : value <= 0);
+  const out: BoundaryPoint[] = [];
+  for (let i = 0; i < poly.length; i += 1) {
+    const cur = poly[i];
+    const nxt = poly[(i + 1) % poly.length];
+    const dc = values[i];
+    const dn = values[(i + 1) % values.length];
+    if (inside(dc)) out.push({ e: cur.e, n: cur.n });
+    if ((dc > 0 && dn < 0) || (dc < 0 && dn > 0)) {
+      const t = dc / (dc - dn);
+      out.push({ e: cur.e + (nxt.e - cur.e) * t, n: cur.n + (nxt.n - cur.n) * t });
+    }
+  }
+  return out;
+}
+
 export interface BetweenResult {
   area: number;
   cut: number;
@@ -1346,29 +1574,51 @@ export function volumeBetweenSurfaces(
     for (const piece of pieces) {
       const m = polygonMoments(piece);
       if (!(m.area > 1e-9)) continue;
-      const baseLevel = planeAt(basePoints, tri, m.e, m.n);
-      if (baseLevel === null) continue;
-      let designHere: number | null = designLevel;
+      // the design triangle this piece sits in, found once at its centroid: a
+      // piece lies inside one base triangle and one design triangle, so both
+      // levels are planes over it and their difference is linear
+      let designTri: Tri | null = null;
       if (design) {
-        designHere = null;
         for (const item of design) {
           const d = item.box;
           if (m.e < d.minE - 1e-9 || m.e > d.maxE + 1e-9 || m.n < d.minN - 1e-9 || m.n > d.maxN + 1e-9) continue;
-          const level = planeAt(designPoints!, item.tri, m.e, m.n);
-          if (level !== null) {
-            designHere = level;
+          // containment, not just the box: planeAt answers for any point, and a
+          // neighbouring triangle's plane would be the wrong level here
+          if (surfaceAt(designPoints!, [item.tri], m.e, m.n) !== null) {
+            designTri = item.tri;
             break;
           }
         }
-      }
-      if (designHere === null || !Number.isFinite(designHere)) {
+        if (!designTri) {
+          uncovered += m.area;
+          continue;
+        }
+      } else if (!Number.isFinite(designLevel as number)) {
         uncovered += m.area;
         continue;
       }
-      const depth = baseLevel - designHere;
-      area += m.area;
-      if (depth > 0) cut += depth * m.area;
-      else fill += -depth * m.area;
+      const depthAt = (point: BoundaryPoint): number | null => {
+        const baseLevel = planeAt(basePoints, tri, point.e, point.n);
+        if (baseLevel === null) return null;
+        const here = designTri ? planeAt(designPoints!, designTri, point.e, point.n) : (designLevel as number);
+        if (here === null || !Number.isFinite(here)) return null;
+        return baseLevel - here;
+      };
+      // A piece the two surfaces cross is cut at the crossing. Giving the whole
+      // piece the sign of its centroid bills the strip between the crossing and
+      // the centroid as pure cut or pure fill, and on a sloped street every
+      // piece along the crossing line carries that error.
+      for (const keepAbove of [true, false]) {
+        const part = clipByDepthOf(piece, depthAt, keepAbove);
+        if (part.length < 3) continue;
+        const pm = polygonMoments(part);
+        if (!(pm.area > 1e-9)) continue;
+        const depth = depthAt({ e: pm.e, n: pm.n });
+        if (depth === null) continue;
+        area += pm.area;
+        if (keepAbove) cut += Math.abs(depth) * pm.area;
+        else fill += Math.abs(depth) * pm.area;
+      }
     }
   }
   if (!(area > 0) && !(uncovered > 0)) return null;
@@ -1412,6 +1662,73 @@ export function clipPolygonByConvex(subject: BoundaryPoint[], convex: BoundaryPo
 // by integrating triangles. It is slower and less exact, which is the point: two
 // different methods agreeing is a reason to trust the figure, and disagreeing is
 // a reason to stop and look.
+// The same volume again on a square grid of samples, for two surfaces: two
+// methods landing on the same figure is the reason to trust it, and disagreeing
+// is the reason to stop and look.
+export function sampleBetween(
+  basePoints: SurveyPoint[],
+  baseTris: Tri[],
+  designPoints: SurveyPoint[],
+  designTris: Tri[],
+  boundary: BoundaryPoint[] | null,
+  step = 1,
+): { area: number; cut: number; fill: number } {
+  if (!basePoints.length || !baseTris.length || !designPoints.length || !designTris.length) return { area: 0, cut: 0, fill: 0 };
+  if (!boundary || boundary.length < 3) return { area: 0, cut: 0, fill: 0 };
+  let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+  for (const point of boundary) {
+    minE = Math.min(minE, point.e);
+    maxE = Math.max(maxE, point.e);
+    minN = Math.min(minN, point.n);
+    maxN = Math.max(maxN, point.n);
+  }
+  const boxes = (points: SurveyPoint[], triangles: Tri[]) =>
+    triangles.map((tri) => {
+      const a = points[tri.a];
+      const b = points[tri.b];
+      const c = points[tri.c];
+      return { tri, minE: Math.min(a.e, b.e, c.e), maxE: Math.max(a.e, b.e, c.e), minN: Math.min(a.n, b.n, c.n), maxN: Math.max(a.n, b.n, c.n) };
+    });
+  const base = boxes(basePoints, baseTris);
+  const design = boxes(designPoints, designTris);
+  const levelOf = (points: SurveyPoint[], list: ReturnType<typeof boxes>, e: number, n: number): number | null => {
+    for (const box of list) {
+      if (e < box.minE || e > box.maxE || n < box.minN || n > box.maxN) continue;
+      const value = planeAt(points, box.tri, e, n);
+      if (value === null) continue;
+      const a = points[box.tri.a];
+      const b = points[box.tri.b];
+      const c = points[box.tri.c];
+      const det = (b.n - c.n) * (a.e - c.e) + (c.e - b.e) * (a.n - c.n);
+      const l1 = ((b.n - c.n) * (e - c.e) + (c.e - b.e) * (n - c.n)) / det;
+      const l2 = ((c.n - a.n) * (e - c.e) + (a.e - c.e) * (n - c.n)) / det;
+      const l3 = 1 - l1 - l2;
+      if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue;
+      return value;
+    }
+    return null;
+  };
+  const size = step > 0 ? step : 1;
+  const cell = size * size;
+  let area = 0;
+  let cut = 0;
+  let fill = 0;
+  for (let e = minE + size / 2; e < maxE; e += size) {
+    for (let n = minN + size / 2; n < maxN; n += size) {
+      if (!pointInPolygon(boundary, e, n)) continue;
+      const ground = levelOf(basePoints, base, e, n);
+      if (ground === null) continue;
+      const designHere = levelOf(designPoints, design, e, n);
+      if (designHere === null) continue;
+      area += cell;
+      const depth = ground - designHere;
+      if (depth > 0) cut += depth * cell;
+      else fill += -depth * cell;
+    }
+  }
+  return { area, cut, fill };
+}
+
 export function sampleVolume(
   points: SurveyPoint[],
   triangles: Tri[],

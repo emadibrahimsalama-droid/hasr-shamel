@@ -2,7 +2,7 @@
 // electrical/plumbing and finishing. Recovered from the shipped build and
 // verified statement-for-statement against it.
 
-import { computeGrid, surveyBounds, tinVolume, tinVolumeFromFaces, regionVolumes, boundaryArea, type GridResult, type SurveyPoint, type TinResult, type BoundaryPoint } from "./survey";
+import { computeGrid, surveyBounds, tinVolume, tinVolumeFromFaces, regionVolumes, boundaryArea, designSurfaceOf, type GridResult, type SurveyPoint, type TinResult, type BoundaryPoint } from "./survey";
 
 export const SECTIONS = [
   { id: "grid", label: "\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0634\u0628\u0643\u064A\u0629", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u0641\u0631 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629", unit: "\u0645\u00B3" },
@@ -660,6 +660,10 @@ export function gridCalc(data) {
   // boundary, against the design plane. The cell grid stays as the drawing and
   // as the approximate cross-check.
   const faces = Array.isArray(d.surfaceFaces) ? (d.surfaceFaces as number[][]) : [];
+  // a second survey file with the finished levels: the design is a surface, not
+  // a number, so a street with a fall is measured point by point. It sits on the
+  // section and covers every region that has no design surface of its own.
+  const sectionSurface = designSurfaceOf(d.designSurface);
 
   // A site can be several regions, each with its own design level: the plot at
   // -3.00 and the mine at -4.80, measured apart and added up. A single old-style
@@ -674,20 +678,12 @@ export function gridCalc(data) {
       refArea: region && region.refArea != null ? String(region.refArea) : "",
       refCut: region && region.refCut != null ? String(region.refCut) : "",
       refFill: region && region.refFill != null ? String(region.refFill) : "",
-      designSurface: region && region.designSurface && Array.isArray(region.designSurface.faces) && Array.isArray(region.designSurface.points)
-        ? {
-            name: String(region.designSurface.name || 'سطح التصميم'),
-            points: (region.designSurface.points as any[])
-              .filter((point) => point && Number.isFinite(Number(point.e)) && Number.isFinite(Number(point.n)) && Number.isFinite(Number(point.z)))
-              .map((point) => ({ id: String(point.id ?? ''), e: Number(point.e), n: Number(point.n), z: Number(point.z) })),
-            faces: (region.designSurface.faces as any[])
-              .filter((face) => Array.isArray(face) && face.length === 3)
-              .map((face) => face.map((id) => Number(id))),
-          }
-        : null,
+      // the region's own design surface wins; without one the section's surface
+      // (the imported finished-level file) is what the region is measured against
+      designSurface: designSurfaceOf(region && region.designSurface) || sectionSurface,
     }))
-    .filter((region) => region.points.length >= 3);
-  if (!regionDefs.length && boundary.length >= 3) {
+    .filter((region) => region.points.length >= 3 || Boolean(region.designSurface));
+  if (!regionDefs.length && (boundary.length >= 3 || sectionSurface)) {
     regionDefs.push({
       id: "site",
       name: "\u0627\u0644\u0645\u0648\u0642\u0639",
@@ -696,6 +692,7 @@ export function gridCalc(data) {
       refArea: d.refArea != null ? String(d.refArea) : "",
       refCut: d.refCut != null ? String(d.refCut) : "",
       refFill: d.refFill != null ? String(d.refFill) : "",
+      designSurface: sectionSurface,
     });
   }
   const regionResults = regionDefs.length
@@ -737,9 +734,13 @@ export function gridCalc(data) {
   // the grid estimate must be measured at the same design level as the region,
   // or the two lines on screen disagree about what the site is compared to
   const gridDesign = regionDefs.length === 1 && Number.isFinite(regionDefs[0].design) ? regionDefs[0].design : design;
+  // one grid over the whole site means one design surface: the section's file,
+  // or the single region's own surface. Several regions with a surface each stay
+  // on the TIN, which measures them one by one.
+  const gridSurface = sectionSurface || (regionDefs.length === 1 ? regionDefs[0].designSurface : null);
   const computed =
-    survey.length >= 3 && Number.isFinite(gridDesign)
-      ? computeGrid(survey, size, gridDesign, clipPolys.length ? clipPolys : boundary)
+    survey.length >= 3 && (Number.isFinite(gridDesign) || Boolean(gridSurface))
+      ? computeGrid(survey, size, gridDesign, clipPolys.length ? clipPolys : boundary, gridSurface)
       : null;
 
   // nothing anywhere to measure against: no region level and no section level
@@ -773,6 +774,15 @@ export function gridCalc(data) {
       size: computed ? computed.size : size,
       design: regionDefs.length === 1 ? regionDefs[0].design : design,
       designMissing,
+      // the design surface the grid was measured against, and how much of the
+      // site it does not reach
+      designSurface: gridSurface,
+      designSurfaceName: gridSurface ? gridSurface.name : "",
+      designSurfacePoints: gridSurface ? gridSurface.points.length : 0,
+      designSurfaceFaces: gridSurface ? gridSurface.faces.length : 0,
+      designUncovered: computed ? computed.designUncovered : 0,
+      designMin: computed ? computed.designMin : 0,
+      designMax: computed ? computed.designMax : 0,
       regionDesigns: regionDefs.map((region) => ({ name: region.name, design: region.design, surface: Boolean(region.designSurface) })),
       cells: computed ? computed.cellsInside : 0,
       cellsOutside: computed ? computed.cellsOutside : 0,
@@ -824,6 +834,13 @@ export function gridCalc(data) {
       size,
       design: NaN,
       designMissing: true,
+      designSurface: gridSurface,
+      designSurfaceName: gridSurface ? gridSurface.name : "",
+      designSurfacePoints: gridSurface ? gridSurface.points.length : 0,
+      designSurfaceFaces: gridSurface ? gridSurface.faces.length : 0,
+      designUncovered: 0,
+      designMin: 0,
+      designMax: 0,
       regionDesigns: regionDefs.map((region) => ({ name: region.name, design: region.design, surface: Boolean(region.designSurface) })),
       cells: 0,
       cellsOutside: 0,
@@ -833,6 +850,10 @@ export function gridCalc(data) {
         size,
         boundary: clipPolys.length ? clipPolys : boundary,
         design: NaN,
+        designMin: 0,
+        designMax: 0,
+        designUncovered: 0,
+        cellsUncovered: 0,
         cols: 0,
         rows: 0,
         originE: 0,
@@ -1294,7 +1315,16 @@ export function sectionNotes(section, sum) {
       // a surveyed grid is described by its points and its cells, not by an
       // average depth times an area
       notes.push(`\u0631\u0641\u0639 \u0645\u0633\u0627\u062D\u064A: ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629\u060C \u0648\u0645\u0646\u0627\u0633\u064A\u0628 \u0627\u0644\u0646\u0642\u0627\u0637 \u0645\u0646 ${fmt(g.bounds ? g.bounds.minZ : g.minGround, 3)} \u0625\u0644\u0649 ${fmt(g.bounds ? g.bounds.maxZ : g.maxGround, 3)} \u0645.`);
-      notes.push(`\u0634\u0628\u0643\u0629 ${fmt(g.size, 0)} \xD7 ${fmt(g.size, 0)} \u0645: ${fmt(g.cells, 0)} \u062E\u0627\u0646\u0629 \u062F\u0627\u062E\u0644 \u0627\u0644\u0631\u0641\u0639 (${fmt(g.area, 0)} \u0645\xB2)\u060C \u0648\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(g.design, 3)} \u0645.`);
+      // the design is a surface when a finished-level file was imported: named
+      // with its own range, never printed as a level of zero
+      notes.push(
+        g.designSurfaceName
+          ? `شبكة ${fmt(g.size, 0)} \xD7 ${fmt(g.size, 0)} \u0645: ${fmt(g.cells, 0)} \u062E\u0627\u0646\u0629 \u062F\u0627\u062E\u0644 \u0627\u0644\u0631\u0641\u0639 (${fmt(g.area, 0)} \u0645\xB2)\u060C \u0648\u0627\u0644\u062D\u0633\u0627\u0628 \u0628\u064A\u0646 \u0633\u0637\u062D \u0627\u0644\u0623\u0631\u0636 \u0648\u0633\u0637\u062D \u0627\u0644\u062A\u0634\u0637\u064A\u0628 \xAB${g.designSurfaceName}\xBB (${fmt(g.designSurfacePoints, 0)} \u0646\u0642\u0637\u0629\u060C \u0645\u0646 ${fmt(g.designMin, 3)} \u0644\u0640 ${fmt(g.designMax, 3)} \u0645).`
+          : `\u0634\u0628\u0643\u0629 ${fmt(g.size, 0)} \xD7 ${fmt(g.size, 0)} \u0645: ${fmt(g.cells, 0)} \u062E\u0627\u0646\u0629 \u062F\u0627\u062E\u0644 \u0627\u0644\u0631\u0641\u0639 (${fmt(g.area, 0)} \u0645\xB2)\u060C \u0648\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(g.design, 3)} \u0645.`,
+      );
+      if (g.designSurfaceName && g.designUncovered > 0) {
+        notes.push(`${fmt(g.designUncovered, 0)} \u0645\xB2 \u062C\u0648\u0651\u0647 \u0627\u0644\u0645\u0648\u0642\u0639 \u0628\u0631\u0651\u0647 \u0633\u0637\u062D \u0627\u0644\u062A\u0634\u0637\u064A\u0628 \u0648\u0645\u0634 \u062F\u0627\u062E\u0644\u0629 \u0641\u064A \u0627\u0644\u062D\u0641\u0631 \u0648\u0644\u0627 \u0627\u0644\u0631\u062F\u0645.`);
+      }
       notes.push(`\u0627\u0644\u062D\u0641\u0631 ${fmt(g.cut, 2)} \u0645\xB3 \u0648\u0627\u0644\u0631\u062F\u0645 ${fmt(g.fill, 2)} \u0645\xB3\u060C \u0648\u0627\u0644\u0635\u0627\u0641\u064A ${fmt(Math.abs(g.net), 2)} \u0645\xB3 ${g.net >= 0 ? "\u062D\u0641\u0631" : "\u0631\u062F\u0645"}.`);
       if (g.cellsOutside > 0) {
         notes.push(`${fmt(g.cellsOutside, 0)} \u062E\u0627\u0646\u0629 \u0628\u0631\u0651\u0647 \u062D\u062F\u0648\u062F \u0627\u0644\u0631\u0641\u0639 \u0648\u0645\u0634 \u062F\u0627\u062E\u0644\u0629 \u0641\u064A \u0627\u0644\u062D\u0633\u0628\u0629.`);
