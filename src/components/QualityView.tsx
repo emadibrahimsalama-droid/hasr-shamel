@@ -66,7 +66,7 @@ function day(iso: string | null | undefined): string {
 
 function Shell({ bare, children }: { bare?: boolean; children: ReactNode }) {
   if (bare) return <div className="hz-qc-bare" dir="rtl">{children}</div>;
-  return <Shell bare={bare}>{children}</Shell>;
+  return <FileCard lang="ar" dir="rtl">{children}</FileCard>;
 }
 
 // a request carries notes either from the engineer who raised it or from the
