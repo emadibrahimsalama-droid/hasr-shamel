@@ -99,13 +99,21 @@ function summaryHtml(rows: QualityReportRow[]): string {
 
 function tableHeadHtml(): string {
   return `<div style="display:flex;gap:6px;padding:7px 8px;background:#f4efea;border:1px solid #d8d0c8;font-size:10px;font-weight:bold;color:#1c1917">
-      <span style="width:28px">م</span>
-      <span style="flex:1">الطلب</span>
-      <span style="width:60px">الحالة</span>
-      <span style="width:58px">التاريخ</span>
-      <span style="width:84px">الاستشاري</span>
-      <span style="width:124px">الملاحظات</span>
+      <span style="width:28px;flex:0 0 28px">م</span>
+      <span style="flex:1;min-width:0">الطلب</span>
+      <span style="width:60px;flex:0 0 60px">الحالة</span>
+      <span style="width:58px;flex:0 0 58px">التاريخ</span>
+      <span style="width:84px;flex:0 0 84px">الاستشاري</span>
+      <span style="width:124px;flex:0 0 124px">الملاحظات</span>
     </div>`;
+}
+
+// the consultant is usually an email: break it at the @ so it stays inside its column
+function consultantHtml(name: string | null): string {
+  const value = name || '—';
+  const at = value.indexOf('@');
+  if (at < 1) return esc(value);
+  return `${esc(value.slice(0, at))}<div>${esc(value.slice(at))}</div>`;
 }
 
 function rowHtml(row: QualityReportRow): string {
@@ -122,12 +130,12 @@ function rowHtml(row: QualityReportRow): string {
     : '';
   const notesCell = engineerNote || consultantNote ? `${engineerNote}${consultantNote}` : '<span style="color:#8a8078">—</span>';
   return `<div style="display:flex;gap:6px;padding:6px 8px;border:1px solid #ece5dd;border-top:0;font-size:10.5px;color:#1c1917">
-      <span style="width:28px" dir="ltr">${row.seq}</span>
-      <span style="flex:1">${esc(title)}${element}${raised}${note}</span>
-      <span style="width:60px">${esc(label)}</span>
-      <span style="width:58px" dir="ltr">${esc(day(row.created_at))}</span>
-      <span style="width:84px">${esc(row.consultant || '—')}<div style="font-size:9px;color:#8a8078" dir="ltr">${esc(day(row.decision_at))}</div></span>
-      <span style="width:124px">${notesCell}</span>
+      <span style="width:28px;flex:0 0 28px" dir="ltr">${row.seq}</span>
+      <span style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(title)}${element}${raised}${note}</span>
+      <span style="width:60px;flex:0 0 60px">${esc(label)}</span>
+      <span style="width:58px;flex:0 0 58px" dir="ltr">${esc(day(row.created_at))}</span>
+      <span style="width:84px;flex:0 0 84px;min-width:0;overflow:hidden;font-size:9px;line-height:1.35;overflow-wrap:anywhere;word-break:break-word"><span dir="ltr">${consultantHtml(row.consultant)}</span><div style="font-size:9px;color:#8a8078;margin-top:1px" dir="ltr">${esc(day(row.decision_at))}</div></span>
+      <span style="width:124px;flex:0 0 124px;min-width:0;overflow-wrap:anywhere">${notesCell}</span>
     </div>`;
 }
 
